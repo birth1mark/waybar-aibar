@@ -1,0 +1,31 @@
+{
+  "group/ai-quota": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/ai-antigravity",
+      "custom/ai-claude",
+      "custom/ai-deepseek"
+    ]
+  },
+  "custom/ai-antigravity": {
+    "exec": "waybar-aibar --provider antigravity",
+    "return-type": "json",
+    "interval": 300,
+    "signal": 9,
+    "on-click": "waybar-aibar --refresh"
+  },
+  "custom/ai-claude": {
+    "exec": "waybar-aibar --provider claude",
+    "return-type": "json",
+    "interval": 300,
+    "signal": 9,
+    "on-click": "waybar-aibar --refresh"
+  },
+  "custom/ai-deepseek": {
+    "exec": "waybar-aibar --provider deepseek",
+    "return-type": "json",
+    "interval": 300,
+    "signal": 9,
+    "on-click": "waybar-aibar --refresh"
+  }
+}

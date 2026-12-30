@@ -1,0 +1,47 @@
+#custom-ai-antigravity,
+#custom-ai-claude,
+#custom-ai-deepseek {
+  padding: 0 7px 0 25px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: 6px center;
+  background-size: 15px 15px;
+  color: #a1a1aa;
+}
+
+#custom-ai-antigravity:hover,
+#custom-ai-claude:hover,
+#custom-ai-deepseek:hover {
+  background-color: #222226;
+  color: #ececef;
+}
+
+#custom-ai-antigravity {
+  background-image: url("icons/antigravity.svg");
+}
+
+#custom-ai-claude {
+  background-image: url("icons/claude.svg");
+}
+
+#custom-ai-deepseek {
+  background-image: url("icons/deepseek.svg");
+}
+
+#custom-ai-antigravity.warn,
+#custom-ai-claude.warn,
+#custom-ai-deepseek.warn {
+  color: #d4a373;
+}
+
+#custom-ai-antigravity.crit,
+#custom-ai-claude.crit,
+#custom-ai-deepseek.crit {
+  color: #e06c75;
+}
+
+#custom-ai-antigravity.offline,
+#custom-ai-claude.offline,
+#custom-ai-deepseek.offline {
+  color: #71717a;
+}

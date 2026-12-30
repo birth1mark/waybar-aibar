@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "waybar-aibar"
+version = "0.1.0"
+description = "Configurable AI quota and API balance monitor for Waybar"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "birth1mark" }]
+keywords = ["waybar", "hyprland", "wayland", "ai", "claude", "deepseek", "openrouter"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/birth1mark/waybar-aibar"
+Repository = "https://github.com/birth1mark/waybar-aibar"
+
+[project.scripts]
+waybar-aibar = "waybar_aibar.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

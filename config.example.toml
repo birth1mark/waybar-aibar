@@ -1,0 +1,34 @@
+# waybar-aibar configuration
+# Copy to ~/.config/waybar-aibar/config.toml
+
+enabled = ["antigravity", "claude", "deepseek"]
+display_mode = "remaining" # "remaining" | "used"
+timezone = ""              # IANA timezone (e.g. "Europe/Lisbon"), empty = system local
+cache_ttl = 25             # Shared cache lifetime in seconds across Waybar modules
+bar_width = 10             # Unicode progress bar width in tooltip
+locale = "en"              # "en" | "pt"
+signal = 9                 # RTMIN+<signal> sent to Waybar on --refresh
+
+[thresholds]
+warn_pct = 20              # Warning when remaining % falls below this (or used % >= 100 - warn_pct)
+crit_pct = 10              # Critical when remaining % falls below this
+warn_usd = 2.00            # Warning when API balance falls below this amount
+crit_usd = 0.50            # Critical when API balance falls below this amount
+
+[providers.antigravity]
+binary = "agy"
+timeout = 12
+
+[providers.claude]
+credentials_path = "~/.claude/.credentials.json"
+timeout = 10
+
+[providers.deepseek]
+env_var = "DEEPSEEK_API_KEY"
+scan_shell_rc = true
+timeout = 10
+
+[providers.openrouter]
+env_var = "OPENROUTER_API_KEY"
+scan_shell_rc = true
+timeout = 10

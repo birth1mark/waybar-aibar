@@ -1,0 +1,57 @@
+"""Antigravity quota provider via `agy usage --json`."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Any
+
+from .base import ProviderResult, ProviderSection, QuotaWindow
+
+
+def parse_antigravity_payload(data: dict[str, Any]) -> ProviderResult:
+    groups = data.get("command", {}).get("data", {}).get("groups", [])
+    sections: list[ProviderSection] = []
+    for grp in groups:
+        gname = str(grp.get("name", "")).strip()
+        if not gname:
+            continue
+        windows: list[QuotaWindow] = []
+        for bucket in grp.get("buckets", []):
+            window_id = bucket.get("window")
+            frac = bucket.get("remaining_fraction")
+            if window_id is None or frac is None:
+                continue
+            label = "5h" if window_id == "5h" else "weekly"
+            pct = max(0, min(100, round(float(frac) * 100)))
+            windows.append(
+                QuotaWindow(
+                    label=label,
+                    remaining_pct=pct,
+                    reset_at=bucket.get("reset_time"),
+                )
+            )
+        if windows:
+            title = f"Antigravity · {gname.replace(' Models', '').replace(' models', '')}"
+            sections.append(ProviderSection(title=title, windows=windows))
+    return ProviderResult(
+        id="antigravity",
+        name="Antigravity",
+        available=bool(sections),
+        sections=sections,
+    )
+
+
+def fetch(cfg: dict[str, Any]) -> ProviderResult:
+    binary = str(cfg.get("binary", "agy"))
+    timeout = int(cfg.get("timeout", 12))
+    try:
+        raw = subprocess.check_output(
+            [binary, "usage", "--json"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+        return parse_antigravity_payload(json.loads(raw))
+    except Exception:
+        return ProviderResult(id="antigravity", name="Antigravity", available=False)
