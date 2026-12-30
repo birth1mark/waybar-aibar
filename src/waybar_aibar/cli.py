@@ -191,7 +191,12 @@ def _run_check(cfg: dict[str, Any], config_arg: str | None) -> int:
             else ProviderResult(id=pid, name=pid, available=False)
         )
         val = _short_value(res, cfg)
-        status = f"ok ({val})" if res.available else "offline (--)"
+        if res.available:
+            status = f"ok ({val})"
+        elif res.status_note:
+            status = f"offline ({res.status_note})"
+        else:
+            status = "offline (--)"
         icon_lbl = "icon ok" if icon_ok else "icon missing (run --init)"
         print(f"  - {pid:<13} {status:<18} [{icon_lbl}]")
     return 0

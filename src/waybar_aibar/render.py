@@ -20,6 +20,9 @@ LABELS = {
         "topped": "topped up",
         "bonus": "bonus",
         "unavailable": "unavailable",
+        "token_expired": "token expired (run claude)",
+        "missing_creds": "not logged in",
+        "rate_limited": "rate limited",
         "updated": "Updated",
         "hint": "L-click: refresh · R-click: dashboard",
     },
@@ -32,6 +35,9 @@ LABELS = {
         "topped": "carregado",
         "bonus": "bónus",
         "unavailable": "indisponível",
+        "token_expired": "token expirado (executa claude)",
+        "missing_creds": "sem sessão",
+        "rate_limited": "limite de pedidos",
         "updated": "Atualizado",
         "hint": "Clique: atualizar · Direito: painel",
     },
@@ -207,8 +213,10 @@ def _format_provider_lines(
     ):
         lines.append(_title(result.name))
         if not result.available:
-            msg = html.escape(f"  {loc['unavailable']}")
-            lines.append(f'<span foreground="{PALETTE["dim"]}">{msg}</span>' if rich else msg)
+            note_txt = loc.get(result.status_note, result.status_note) if result.status_note else loc["unavailable"]
+            msg = html.escape(f"  {note_txt}")
+            col = PALETTE["warn"] if result.status_note == "token_expired" else PALETTE["dim"]
+            lines.append(f'<span foreground="{col}">{msg}</span>' if rich else msg)
             return lines
         if result.balance is not None:
             bal = result.balance

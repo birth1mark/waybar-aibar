@@ -39,6 +39,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "claude": {
             "credentials_path": "~/.claude/.credentials.json",
+            "binary": "claude",
+            "auto_refresh_cli": False,
             "dashboard_url": "",
             "timeout": 10,
         },

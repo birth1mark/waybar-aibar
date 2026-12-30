@@ -30,6 +30,8 @@ timeout = 12
 
 [providers.claude]
 credentials_path = "~/.claude/.credentials.json"
+binary = "claude"
+auto_refresh_cli = false   # Opt-in: delegate OAuth refresh to claude CLI on expiry
 timeout = 10
 
 [providers.deepseek]

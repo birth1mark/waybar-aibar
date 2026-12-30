@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -34,22 +37,95 @@ def parse_claude_payload(data: dict[str, Any]) -> ProviderResult:
     )
 
 
+def _read_oauth(creds_path: Path) -> tuple[str, float | None]:
+    creds = json.loads(creds_path.read_text(encoding="utf-8"))
+    oauth = creds.get("claudeAiOauth")
+    if not isinstance(oauth, dict):
+        return "", None
+    token = str(oauth.get("accessToken") or "").strip()
+    raw_exp = oauth.get("expiresAt")
+    expires_at_ms = float(raw_exp) if isinstance(raw_exp, (int, float)) else None
+    return token, expires_at_ms
+
+
+def _is_expired(expires_at_ms: float | None, now: float | None = None) -> bool:
+    if expires_at_ms is None:
+        return False
+    ref = now if now is not None else time.time()
+    return (expires_at_ms / 1000.0) <= ref
+
+
+def _refresh_via_cli(binary: str, timeout: int) -> bool:
+    try:
+        proc = subprocess.run(
+            [binary, "-p", "ok", "--model", "haiku", "--no-session-persistence"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=max(timeout, 20),
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _request_usage(token: str, timeout: int) -> dict[str, Any]:
+    req = urllib.request.Request(
+        USAGE_URL,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "claude-code/2.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def fetch(cfg: dict[str, Any]) -> ProviderResult:
     creds_path = Path(str(cfg.get("credentials_path", "~/.claude/.credentials.json"))).expanduser()
     timeout = int(cfg.get("timeout", 10))
+    auto_refresh = bool(cfg.get("auto_refresh_cli", False))
+    binary = str(cfg.get("binary", "claude"))
+
     try:
-        creds = json.loads(creds_path.read_text(encoding="utf-8"))
-        token = creds["claudeAiOauth"]["accessToken"]
-        req = urllib.request.Request(
-            USAGE_URL,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "anthropic-beta": "oauth-2025-04-20",
-                "User-Agent": "claude-code/2.0",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        token, expires_at_ms = _read_oauth(creds_path)
+    except Exception:
+        return ProviderResult(id="claude", name="Claude Code", available=False, status_note="missing_creds")
+
+    if not token:
+        return ProviderResult(id="claude", name="Claude Code", available=False, status_note="missing_creds")
+
+    refreshed = False
+    if _is_expired(expires_at_ms):
+        if auto_refresh and _refresh_via_cli(binary, timeout):
+            refreshed = True
+            try:
+                token, expires_at_ms = _read_oauth(creds_path)
+            except Exception:
+                return ProviderResult(id="claude", name="Claude Code", available=False, status_note="missing_creds")
+        if not token or _is_expired(expires_at_ms):
+            return ProviderResult(id="claude", name="Claude Code", available=False, status_note="token_expired")
+
+    try:
+        data = _request_usage(token, timeout)
         return parse_claude_payload(data)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            if auto_refresh and not refreshed and _refresh_via_cli(binary, timeout):
+                try:
+                    token, _ = _read_oauth(creds_path)
+                    if token:
+                        return parse_claude_payload(_request_usage(token, timeout))
+                except urllib.error.HTTPError as retry_exc:
+                    if retry_exc.code == 429:
+                        return ProviderResult(id="claude", name="Claude Code", available=False, status_note="rate_limited")
+                except Exception:
+                    pass
+            return ProviderResult(id="claude", name="Claude Code", available=False, status_note="token_expired")
+        if exc.code == 429:
+            return ProviderResult(id="claude", name="Claude Code", available=False, status_note="rate_limited")
+        return ProviderResult(id="claude", name="Claude Code", available=False)
     except Exception:
         return ProviderResult(id="claude", name="Claude Code", available=False)

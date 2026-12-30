@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "waybar-aibar"
-version = "0.5.0"
+version = "0.5.1"
 description = "Configurable AI quota and API balance monitor for Waybar"
 readme = "README.md"
 license = { text = "MIT" }

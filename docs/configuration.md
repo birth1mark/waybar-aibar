@@ -63,6 +63,8 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | Key | Default | Description |
 | :--- | :--- | :--- |
 | `credentials_path` | `"~/.claude/.credentials.json"` | Path to Claude Code OAuth credentials JSON. |
+| `binary` | `"claude"` | Executable name or path for the Claude Code CLI (used when `auto_refresh_cli = true`). |
+| `auto_refresh_cli` | `false` | Opt-in: run a minimal `claude` CLI prompt to refresh expired OAuth tokens instead of touching single-use refresh tokens directly. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 
 ### `[providers.deepseek]`

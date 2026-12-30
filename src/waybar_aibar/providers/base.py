@@ -40,6 +40,7 @@ class ProviderResult:
     detail_rows: list[tuple[str, str]] = field(default_factory=list)
     spend_usd: float | None = None
     budget_usd: float | None = None
+    status_note: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -74,6 +75,7 @@ class ProviderResult:
             "detail_rows": [[k, v] for k, v in self.detail_rows],
             "spend_usd": self.spend_usd,
             "budget_usd": self.budget_usd,
+            "status_note": self.status_note,
         }
 
     @classmethod
@@ -112,6 +114,7 @@ class ProviderResult:
             detail_rows=[(str(r[0]), str(r[1])) for r in raw_rows if isinstance(r, (list, tuple)) and len(r) == 2],
             spend_usd=float(data["spend_usd"]) if data.get("spend_usd") is not None else None,
             budget_usd=float(data["budget_usd"]) if data.get("budget_usd") is not None else None,
+            status_note=data.get("status_note"),
         )
 
 

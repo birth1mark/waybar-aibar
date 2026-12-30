@@ -9,7 +9,9 @@ Each provider lives in its own module under `src/waybar_aibar/providers/` and fa
 - Reads `command.data.groups` (`Gemini Models` and `Claude and GPT models`), extracting `5h` and `weekly` `remaining_fraction` values and `reset_time` timestamps.
 
 ### `claude`
-- Reads `claudeAiOauth.accessToken` from `~/.claude/.credentials.json` (configurable via `credentials_path`).
+- Reads `claudeAiOauth.accessToken` and `expiresAt` from `~/.claude/.credentials.json` (configurable via `credentials_path`).
+- Detects expired OAuth tokens (`expiresAt` in the past or `HTTP 401`) and surfaces `token_expired` in the tooltip (`token expired (run claude)`) and `--check` output, or `rate_limited` on `HTTP 429`.
+- When `auto_refresh_cli = true` (disabled by default), delegates token refresh to the official `claude` CLI (`claude -p ok --model haiku --no-session-persistence`) so single-use refresh tokens stay managed by Claude Code.
 - Sends an authenticated `GET` to `https://api.anthropic.com/api/oauth/usage` with header `anthropic-beta: oauth-2025-04-20`.
 - Reads `five_hour` and `seven_day` utilization percentages and `resets_at` timestamps.
 

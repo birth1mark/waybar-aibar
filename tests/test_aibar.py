@@ -7,8 +7,10 @@ import json
 import os
 import stat
 import tempfile
+import time
 import tomllib
 import unittest
+import urllib.error
 import xml.etree.ElementTree as ET
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
@@ -23,6 +25,7 @@ from waybar_aibar.notify import process_notifications
 from waybar_aibar.providers import PROVIDERS, get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
+from waybar_aibar.providers import claude as claude_provider
 from waybar_aibar.providers.claude import parse_claude_payload
 from waybar_aibar.providers.codex import parse_codex_payload
 from waybar_aibar.providers.copilot import parse_copilot_payload
@@ -83,6 +86,63 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertTrue(res.available)
         self.assertEqual(res.sections[0].windows[0].remaining_pct, 85)
         self.assertEqual(res.sections[0].windows[1].remaining_pct, 96)
+
+    def test_claude_expired_token_and_auto_refresh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            creds = Path(tmp) / "creds.json"
+            past_ms = (time.time() - 60.0) * 1000.0
+            future_ms = (time.time() + 3600.0) * 1000.0
+            creds.write_text(
+                json.dumps({"claudeAiOauth": {"accessToken": "tok-old", "expiresAt": past_ms}}),
+                encoding="utf-8",
+            )
+
+            with mock.patch("waybar_aibar.providers.claude._request_usage") as req_mock:
+                res_exp = claude_provider.fetch({"credentials_path": str(creds), "auto_refresh_cli": False})
+                req_mock.assert_not_called()
+            self.assertFalse(res_exp.available)
+            self.assertEqual(res_exp.status_note, "token_expired")
+
+            roundtrip = ProviderResult.from_dict(res_exp.to_dict())
+            self.assertEqual(roundtrip.status_note, "token_expired")
+
+            def _fake_refresh(binary: str, timeout: int) -> bool:
+                creds.write_text(
+                    json.dumps({"claudeAiOauth": {"accessToken": "tok-new", "expiresAt": future_ms}}),
+                    encoding="utf-8",
+                )
+                return True
+
+            sample = {"five_hour": {"utilization": 10.0, "resets_at": "2026-01-01T12:00:00+00:00"}}
+            with (
+                mock.patch("waybar_aibar.providers.claude._refresh_via_cli", side_effect=_fake_refresh) as cli_mock,
+                mock.patch("waybar_aibar.providers.claude._request_usage", return_value=sample) as req_mock,
+            ):
+                res_ok = claude_provider.fetch({"credentials_path": str(creds), "auto_refresh_cli": True})
+            cli_mock.assert_called_once()
+            req_mock.assert_called_once_with("tok-new", 10)
+            self.assertTrue(res_ok.available)
+            self.assertEqual(res_ok.sections[0].windows[0].remaining_pct, 90)
+
+    def test_claude_http_401_and_429(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            creds = Path(tmp) / "creds.json"
+            future_ms = (time.time() + 3600.0) * 1000.0
+            creds.write_text(
+                json.dumps({"claudeAiOauth": {"accessToken": "tok-ok", "expiresAt": future_ms}}),
+                encoding="utf-8",
+            )
+            err_401 = urllib.error.HTTPError("https://example.test", 401, "Unauthorized", {}, None)
+            with mock.patch("waybar_aibar.providers.claude._request_usage", side_effect=err_401):
+                res_401 = claude_provider.fetch({"credentials_path": str(creds), "auto_refresh_cli": False})
+            self.assertFalse(res_401.available)
+            self.assertEqual(res_401.status_note, "token_expired")
+
+            err_429 = urllib.error.HTTPError("https://example.test", 429, "Too Many Requests", {}, None)
+            with mock.patch("waybar_aibar.providers.claude._request_usage", side_effect=err_429):
+                res_429 = claude_provider.fetch({"credentials_path": str(creds)})
+            self.assertFalse(res_429.available)
+            self.assertEqual(res_429.status_note, "rate_limited")
 
     def test_parse_deepseek(self) -> None:
         sample = {
@@ -243,6 +303,16 @@ class RenderAndThresholdTests(unittest.TestCase):
         self.assertEqual(out["text"], "--")
         self.assertEqual(out["class"], "offline")
         self.assertIn("&lt;API&gt;", out["tooltip"])
+
+    def test_status_note_localization_and_pango_xml(self) -> None:
+        res = ProviderResult(id="claude", name="Claude Code", available=False, status_note="token_expired")
+        out_en = render_waybar_payload([res], {**DEFAULT_CONFIG, "locale": "en"}, "12:00")
+        self.assertIn("token expired (run claude)", out_en["tooltip"])
+        ET.fromstring(f"<root>{out_en['tooltip']}</root>")
+
+        out_pt = render_waybar_payload([res], {**DEFAULT_CONFIG, "locale": "pt"}, "12:00")
+        self.assertIn("token expirado (executa claude)", out_pt["tooltip"])
+        ET.fromstring(f"<root>{out_pt['tooltip']}</root>")
 
     def test_balance_critical_threshold(self) -> None:
         res = ProviderResult(

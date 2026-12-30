@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.1 (2026-12-30)
+
+- Added explicit `status_note` diagnostics (`token_expired`, `missing_creds`, `rate_limited`) to `ProviderResult`, rendered with localized hints in Waybar tooltips and `waybar-aibar --check`.
+- Updated the `claude` provider to detect expired `expiresAt` timestamps and `HTTP 401`/`429` responses cleanly instead of showing generic `unavailable`.
+- Added opt-in `auto_refresh_cli = false` (`binary = "claude"`) under `[providers.claude]` to delegate expired OAuth token refresh to the official `claude` CLI without racing single-use refresh tokens.
+
 ## v0.5.0 (2026-12-30)
 
 - Added `waybar-aibar --init` (with `--force`) to initialize `~/.config/waybar-aibar/config.toml` and copy bundled SVG icons into `~/.config/waybar/icons/`, decoupling user setup from system/package installation.
