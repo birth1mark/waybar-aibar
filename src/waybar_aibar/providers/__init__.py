@@ -1,4 +1,4 @@
-"""Provider registry."""
+"""Provider registry and dashboard URLs."""
 
 from __future__ import annotations
 
@@ -18,9 +18,28 @@ PROVIDERS: dict[str, tuple[str, Callable[[dict[str, Any]], ProviderResult]]] = {
     "siliconflow": ("SiliconFlow API balance", siliconflow.fetch),
 }
 
+DASHBOARD_URLS: dict[str, str] = {
+    "antigravity": "https://antigravity.google/",
+    "claude": "https://claude.ai/settings/usage",
+    "codex": "https://chatgpt.com/codex/settings/usage",
+    "copilot": "https://github.com/settings/copilot",
+    "deepseek": "https://platform.deepseek.com/usage",
+    "openrouter": "https://openrouter.ai/credits",
+    "moonshot": "https://platform.moonshot.ai/console/account",
+    "siliconflow": "https://cloud.siliconflow.com/expensebill",
+}
+
 
 def list_providers() -> list[tuple[str, str]]:
     return [(pid, desc) for pid, (desc, _) in PROVIDERS.items()]
+
+
+def get_dashboard_url(pid: str, provider_cfg: dict[str, Any] | None = None) -> str | None:
+    if provider_cfg:
+        custom = str(provider_cfg.get("dashboard_url") or "").strip()
+        if custom:
+            return custom
+    return DASHBOARD_URLS.get(pid)
 
 
 def fetch_provider(pid: str, cfg: dict[str, Any]) -> ProviderResult:

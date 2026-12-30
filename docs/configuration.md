@@ -19,6 +19,8 @@ If no file exists, built-in defaults are used. See [`../config.example.toml`](..
 | `bar_width` | `int` | `10` | Number of Unicode blocks (`█` / `░`) in tooltip progress bars. |
 | `locale` | `str` | `"en"` | Tooltip labels language (`"en"` or `"pt"`). |
 | `signal` | `int` | `9` | Real-time signal offset (`RTMIN+<signal>`) sent to `waybar` when running `waybar-aibar --refresh`. |
+| `tooltip_scope` | `str` | `"all"` | `"all"` shows all enabled providers on hover over any icon; `"provider"` shows only the hovered provider. |
+| `rich_tooltip` | `bool` | `true` | Render Pango colored progress bars and headings inside `<tt>...</tt>`. |
 
 ## `[thresholds]`
 
@@ -34,6 +36,8 @@ Alerts are always evaluated against remaining quota percentage and remaining USD
 When every provider in the rendered payload fails or has no local credentials, `waybar-aibar` emits `"class": "offline"`.
 
 ## `[providers.<id>]`
+
+Every provider table also accepts an optional `dashboard_url` string to override the URL opened by `waybar-aibar --open <id>`.
 
 ### `[providers.antigravity]`
 

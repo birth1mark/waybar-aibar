@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.0 (2026-12-30)
+
+- Unified hover dashboard (`tooltip_scope = "all"` by default) across all enabled providers with active-module highlight (`▸`).
+- Rich Pango tooltip markup (`rich_tooltip = true`) with status-colored progress bars (`ok`/`warn`/`crit`) and muted reset countdowns.
+- Added `--open <provider>` CLI flag and right-click Waybar bindings to open each provider's usage/billing dashboard.
+- Added subtle `#ai-quota` pill container styling and documented Waybar `"drawer"` support.
+
 ## v0.2.0 (2026-12-30)
 
 - Added 4 new providers (`codex`, `copilot`, `moonshot`, `siliconflow`) bringing total built-in providers to 8.

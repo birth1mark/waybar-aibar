@@ -8,6 +8,8 @@ cache_ttl = 25             # Shared cache lifetime in seconds across Waybar modu
 bar_width = 10             # Unicode progress bar width in tooltip
 locale = "en"              # "en" | "pt"
 signal = 9                 # RTMIN+<signal> sent to Waybar on --refresh
+tooltip_scope = "all"      # "all" (unified dashboard on hover) | "provider" (per-icon only)
+rich_tooltip = true        # Pango colored progress bars and headings inside tooltip
 
 [thresholds]
 warn_pct = 20              # Warning when remaining % falls below this (or used % >= 100 - warn_pct)

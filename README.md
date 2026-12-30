@@ -47,20 +47,21 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.2.0
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.3.0
 ```
 
 Then copy `icons/*.svg` into `~/.config/waybar/icons/` and `config.example.toml` into `~/.config/waybar-aibar/config.toml`.
 
 ### Option 3: Download release archive
 
-Download the `v0.2.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.2.0), extract it, and run `./install.sh`.
+Download the `v0.3.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.3.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 
 ```bash
-waybar-aibar --provider claude         # JSON for one Waybar module
+waybar-aibar --provider claude         # JSON for one module (unified tooltip by default)
 waybar-aibar --all                     # Combined JSON for all enabled providers
+waybar-aibar --open claude             # Open provider usage dashboard in default browser
 waybar-aibar --refresh                 # Clear cache and send RTMIN+<signal> to Waybar
 waybar-aibar --list-providers          # List built-in provider IDs
 waybar-aibar --print-waybar-snippet    # Print JSONC + CSS matching your config.toml

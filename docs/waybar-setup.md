@@ -12,9 +12,33 @@ waybar-aibar --print-waybar-snippet
 
 Add `"group/ai-quota"` to `"modules-right"` (or `"modules-left"`) in `~/.config/waybar/config.jsonc`, then paste the generated `group/ai-quota` and `custom/ai-*` blocks. See [`../waybar/config.snippet.jsonc`](../waybar/config.snippet.jsonc) for the full example.
 
-Paste the CSS rules from [`../waybar/style.snippet.css`](../waybar/style.snippet.css) into `~/.config/waybar/style.css`. Waybar resolves `url("icons/<id>.svg")` relative to `~/.config/waybar/`.
+- **Unified hover tooltip:** With `tooltip_scope = "all"` (the default), hovering over any icon displays all enabled providers together, with the hovered provider marked by `▸`.
+- **Left-click:** Runs `waybar-aibar --refresh` to invalidate the shared cache and refresh every module at once.
+- **Right-click:** Runs `waybar-aibar --open <provider>` to open the provider's usage/billing dashboard in your default browser.
+
+Paste the CSS rules from [`../waybar/style.snippet.css`](../waybar/style.snippet.css) into `~/.config/waybar/style.css` to wrap `group/ai-quota` in a subtle capsule and render `url("icons/<id>.svg")` relative to `~/.config/waybar/`.
 
 Because all `custom/ai-*` modules share the same `cache_ttl` (25 seconds by default) protected by `fcntl.flock`, Waybar spawns them in parallel on startup or click without duplicating API calls.
+
+### Optional Expandable Drawer
+
+If you enable many providers on a narrow monitor, add `"drawer"` inside `"group/ai-quota"` so Waybar shows only the first module until you hover over it:
+
+```jsonc
+"group/ai-quota": {
+  "orientation": "horizontal",
+  "drawer": {
+    "transition-duration": 250,
+    "transition-left-to-right": false
+  },
+  "modules": [
+    "custom/ai-antigravity",
+    "custom/ai-claude",
+    "custom/ai-codex",
+    "custom/ai-deepseek"
+  ]
+}
+```
 
 ## 2. Single Combined Module
 

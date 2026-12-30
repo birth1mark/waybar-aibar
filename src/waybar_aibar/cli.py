@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import signal
 import subprocess
+import sys
 import time
 from datetime import datetime
 from typing import Any
@@ -14,7 +14,7 @@ from typing import Any
 from . import __version__
 from .cache import clear_cache, get_or_fetch
 from .config import load_config
-from .providers import PROVIDERS, fetch_provider, list_providers
+from .providers import PROVIDERS, fetch_provider, get_dashboard_url, list_providers
 from .providers.base import ProviderResult
 from .render import dumps_waybar, render_waybar_payload, resolve_tz
 
@@ -39,7 +39,9 @@ def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]
     }
 
 
-def _load_results(cfg: dict[str, Any], pid: str | None = None) -> tuple[list[ProviderResult], str]:
+def _load_results(
+    cfg: dict[str, Any], pid: str | None = None
+) -> tuple[list[ProviderResult], list[ProviderResult], str]:
     enabled = [str(x) for x in cfg.get("enabled", [])]
     target_ids = list(dict.fromkeys(enabled + ([pid] if pid and pid not in enabled else [])))
     ttl = int(cfg.get("cache_ttl", 25))
@@ -48,18 +50,17 @@ def _load_results(cfg: dict[str, Any], pid: str | None = None) -> tuple[list[Pro
     raw_map = cached.get("providers", {})
 
     if pid and pid not in raw_map:
-        ttl = 0
-        cached = get_or_fetch(ttl, lambda: _fetch_enabled(cfg, target_ids))
+        cached = get_or_fetch(0, lambda: _fetch_enabled(cfg, target_ids))
         raw_map = cached.get("providers", {})
 
-    selected_ids = [pid] if pid else enabled
-    results = [
-        ProviderResult.from_dict(raw_map[p])
-        if p in raw_map
-        else ProviderResult(id=p, name=p, available=False)
-        for p in selected_ids
-    ]
-    return results, str(cached.get("updated", "--:--"))
+    def _to_res(item_id: str) -> ProviderResult:
+        if item_id in raw_map:
+            return ProviderResult.from_dict(raw_map[item_id])
+        return ProviderResult(id=item_id, name=item_id, available=False)
+
+    primary = [_to_res(pid)] if pid else [_to_res(p) for p in enabled]
+    all_enabled = [_to_res(p) for p in enabled] if enabled else primary
+    return primary, all_enabled, str(cached.get("updated", "--:--"))
 
 
 def build_waybar_snippet(cfg: dict[str, Any]) -> str:
@@ -80,10 +81,19 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
             "interval": 300,
             "signal": sig,
             "on-click": "waybar-aibar --refresh",
+            "on-click-right": f"waybar-aibar --open {pid}",
         }
 
     selectors = ",\n".join(f"#custom-ai-{pid}" for pid in enabled)
+    hover_selectors = ",\n".join(f"#custom-ai-{pid}:hover" for pid in enabled)
     css_lines = [
+        "#ai-quota {",
+        "  margin: 3px 2px;",
+        "  border-radius: 6px;",
+        "  background-color: rgba(30, 30, 34, 0.72);",
+        "  border: 1px solid rgba(255, 255, 255, 0.06);",
+        "}",
+        "",
         selectors + " {",
         "  padding: 0 7px 0 25px;",
         "  background-color: transparent;",
@@ -91,6 +101,12 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
         "  background-position: 6px center;",
         "  background-size: 15px 15px;",
         "  color: #a1a1aa;",
+        "}",
+        "",
+        hover_selectors + " {",
+        "  background-color: #27272a;",
+        "  border-radius: 5px;",
+        "  color: #ececef;",
         "}",
         "",
     ]
@@ -112,6 +128,21 @@ def _refresh(cfg: dict[str, Any], sig_override: int | None) -> int:
     return 0
 
 
+def _open_dashboard(cfg: dict[str, Any], pid: str) -> int:
+    provider_cfg = cfg.get("providers", {}).get(pid, {})
+    url = get_dashboard_url(pid, provider_cfg)
+    if not url:
+        print(f"Unknown provider or missing dashboard URL: {pid}", file=sys.stderr)
+        return 1
+    subprocess.Popen(
+        ["xdg-open", url],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="waybar-aibar",
@@ -121,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", help="Path to config.toml")
     parser.add_argument("--provider", help="Render JSON for a single provider")
     parser.add_argument("--all", action="store_true", help="Render combined JSON for all enabled providers")
+    parser.add_argument("--open", metavar="PROVIDER", help="Open provider usage dashboard in default browser")
     parser.add_argument("--refresh", action="store_true", help="Clear cache and signal Waybar to refresh")
     parser.add_argument("--signal", type=int, help="RTMIN offset for --refresh (default from config)")
     parser.add_argument("--list-providers", action="store_true", help="List available providers")
@@ -145,14 +177,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.refresh:
         return _refresh(cfg, args.signal)
 
+    if args.open:
+        return _open_dashboard(cfg, args.open)
+
     if args.provider:
-        results, updated = _load_results(cfg, pid=args.provider)
-        payload = render_waybar_payload(results, cfg, updated, include_names=False)
+        primary, all_enabled, updated = _load_results(cfg, pid=args.provider)
+        scope = str(cfg.get("tooltip_scope", "all"))
+        tip_items = all_enabled if scope == "all" else primary
+        payload = render_waybar_payload(
+            primary,
+            cfg,
+            updated,
+            include_names=False,
+            tooltip_results=tip_items,
+            highlight_id=args.provider,
+        )
         print(dumps_waybar(payload))
         return 0
 
-    results, updated = _load_results(cfg, pid=None)
-    payload = render_waybar_payload(results, cfg, updated, include_names=True)
+    primary, _, updated = _load_results(cfg, pid=None)
+    payload = render_waybar_payload(primary, cfg, updated, include_names=True)
     print(dumps_waybar(payload))
     return 0
 

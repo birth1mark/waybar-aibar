@@ -7,12 +7,15 @@ import os
 import stat
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from waybar_aibar.cache import clear_cache, get_or_fetch
 from waybar_aibar.cli import build_waybar_snippet, main
 from waybar_aibar.config import DEFAULT_CONFIG, load_config
+from waybar_aibar.providers import get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
 from waybar_aibar.providers.claude import parse_claude_payload
@@ -159,6 +162,43 @@ class RenderAndThresholdTests(unittest.TestCase):
         self.assertEqual(out_used["text"], "85%")
         self.assertEqual(out_used["class"], "warn")
 
+    def test_unified_rich_tooltip_pango_xml_and_plain_mode(self) -> None:
+        r_claude = ProviderResult(
+            id="claude",
+            name="Claude Code",
+            available=True,
+            sections=[ProviderSection(title="Claude Code", windows=[QuotaWindow(label="5h", remaining_pct=92)])],
+        )
+        r_ds = ProviderResult(
+            id="deepseek",
+            name="DeepSeek API",
+            available=True,
+            balance=BalanceInfo(total=7.50, currency="USD"),
+        )
+        out_rich = render_waybar_payload(
+            [r_claude],
+            {**DEFAULT_CONFIG, "rich_tooltip": True},
+            "12:00",
+            tooltip_results=[r_claude, r_ds],
+            highlight_id="claude",
+        )
+        self.assertEqual(out_rich["text"], "92%")
+        self.assertIn("▸ Claude Code", out_rich["tooltip"])
+        self.assertIn("DeepSeek API", out_rich["tooltip"])
+        self.assertIn("#86a789", out_rich["tooltip"])
+        ET.fromstring(f"<root>{out_rich['tooltip']}</root>")
+
+        out_plain = render_waybar_payload(
+            [r_claude],
+            {**DEFAULT_CONFIG, "rich_tooltip": False},
+            "12:00",
+            tooltip_results=[r_claude, r_ds],
+            highlight_id="deepseek",
+        )
+        self.assertNotIn("<span", out_plain["tooltip"])
+        self.assertIn("▸ DeepSeek API", out_plain["tooltip"])
+        ET.fromstring(f"<root>{out_plain['tooltip']}</root>")
+
     def test_offline_and_html_escape(self) -> None:
         res = ProviderResult(id="deepseek", name="DeepSeek <API>", available=False)
         out = render_waybar_payload([res], DEFAULT_CONFIG, "12:00")
@@ -210,11 +250,26 @@ class CacheConfigAndCliTests(unittest.TestCase):
     def test_snippet_and_cli_list(self) -> None:
         snippet = build_waybar_snippet(DEFAULT_CONFIG)
         self.assertIn("custom/ai-antigravity", snippet)
+        self.assertIn("waybar-aibar --open claude", snippet)
+        self.assertIn("#ai-quota {", snippet)
         self.assertIn('url("icons/claude.svg")', snippet)
         self.assertEqual(main(["--list-providers"]), 0)
         # Ensure cache JSON serialization never embeds secrets when rendering
         payload_json = json.dumps(DEFAULT_CONFIG)
         self.assertNotIn("sk-", payload_json)
+
+    def test_open_dashboard_and_custom_url(self) -> None:
+        self.assertEqual(
+            get_dashboard_url("claude", {"dashboard_url": "https://example.test/usage"}),
+            "https://example.test/usage",
+        )
+        with mock.patch("waybar_aibar.cli.subprocess.Popen") as popen_mock:
+            rc = main(["--open", "deepseek"])
+            self.assertEqual(rc, 0)
+            popen_mock.assert_called_once()
+            args, _ = popen_mock.call_args
+            self.assertEqual(args[0], ["xdg-open", "https://platform.deepseek.com/usage"])
+        self.assertEqual(main(["--open", "nonexistent"]), 1)
 
 
 if __name__ == "__main__":

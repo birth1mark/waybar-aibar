@@ -16,6 +16,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bar_width": 10,
     "locale": "en",
     "signal": 9,
+    "tooltip_scope": "all",
+    "rich_tooltip": True,
     "thresholds": {
         "warn_pct": 20,
         "crit_pct": 10,
@@ -25,29 +27,35 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "providers": {
         "antigravity": {
             "binary": "agy",
+            "dashboard_url": "",
             "timeout": 12,
         },
         "claude": {
             "credentials_path": "~/.claude/.credentials.json",
+            "dashboard_url": "",
             "timeout": 10,
         },
         "deepseek": {
             "env_var": "DEEPSEEK_API_KEY",
             "scan_shell_rc": True,
+            "dashboard_url": "",
             "timeout": 10,
         },
         "openrouter": {
             "env_var": "OPENROUTER_API_KEY",
             "scan_shell_rc": True,
+            "dashboard_url": "",
             "timeout": 10,
         },
         "codex": {
             "auth_path": "~/.codex/auth.json",
+            "dashboard_url": "",
             "timeout": 10,
         },
         "copilot": {
             "env_var": "COPILOT_GITHUB_TOKEN",
             "scan_shell_rc": True,
+            "dashboard_url": "",
             "timeout": 10,
         },
         "moonshot": {
@@ -55,6 +63,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "scan_shell_rc": True,
             "base_url": "https://api.moonshot.ai",
             "currency": "USD",
+            "dashboard_url": "",
             "timeout": 10,
         },
         "siliconflow": {
@@ -62,6 +71,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "scan_shell_rc": True,
             "base_url": "https://api.siliconflow.com",
             "currency": "USD",
+            "dashboard_url": "",
             "timeout": 10,
         },
     },

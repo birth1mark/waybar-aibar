@@ -12,20 +12,23 @@
     "return-type": "json",
     "interval": 300,
     "signal": 9,
-    "on-click": "waybar-aibar --refresh"
+    "on-click": "waybar-aibar --refresh",
+    "on-click-right": "waybar-aibar --open antigravity"
   },
   "custom/ai-claude": {
     "exec": "waybar-aibar --provider claude",
     "return-type": "json",
     "interval": 300,
     "signal": 9,
-    "on-click": "waybar-aibar --refresh"
+    "on-click": "waybar-aibar --refresh",
+    "on-click-right": "waybar-aibar --open claude"
   },
   "custom/ai-deepseek": {
     "exec": "waybar-aibar --provider deepseek",
     "return-type": "json",
     "interval": 300,
     "signal": 9,
-    "on-click": "waybar-aibar --refresh"
+    "on-click": "waybar-aibar --refresh",
+    "on-click-right": "waybar-aibar --open deepseek"
   }
 }
