@@ -1,4 +1,4 @@
-"""Waybar JSON formatting, rich Pango tooltips, progress bars, and severity classes."""
+"""Output formatters for Waybar, Polybar, plain text, and JSON export."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ LABELS = {
     "en": {
         "weekly": "Weekly",
         "premium": "Premium",
+        "monthly": "Monthly",
         "balance": "Balance",
         "detail": "Detail",
         "topped": "topped up",
@@ -25,6 +26,7 @@ LABELS = {
     "pt": {
         "weekly": "Semanal",
         "premium": "Premium",
+        "monthly": "Mensal",
         "balance": "Saldo",
         "detail": "Detalhe",
         "topped": "carregado",
@@ -89,13 +91,31 @@ def _display_pct(window: QuotaWindow, display_mode: str) -> int:
     return window.remaining_pct
 
 
-def _short_value(result: ProviderResult, display_mode: str) -> str:
+def _pick_window(result: ProviderResult, bar_metric: str) -> QuotaWindow | None:
+    windows = [w for s in result.sections for w in s.windows]
+    if not windows:
+        return None
+    if bar_metric == "lowest":
+        return min(windows, key=lambda w: w.remaining_pct)
+    if bar_metric in ("5h", "weekly"):
+        for w in windows:
+            if w.label == bar_metric:
+                return w
+    return windows[0]
+
+
+def _short_value(result: ProviderResult, cfg: dict[str, Any]) -> str:
     if not result.available:
         return "--"
+    if result.short_override is not None:
+        return result.short_override
     if result.balance is not None:
         return f"${result.balance.total:.2f}"
-    if result.sections and result.sections[0].windows:
-        return f"{_display_pct(result.sections[0].windows[0], display_mode)}%"
+    bar_metric = str(cfg.get("bar_metric", "lowest"))
+    display_mode = str(cfg.get("display_mode", "remaining"))
+    picked = _pick_window(result, bar_metric)
+    if picked is not None:
+        return f"{_display_pct(picked, display_mode)}%"
     return "--"
 
 
@@ -182,28 +202,41 @@ def _format_provider_lines(
             return safe
         return f'<b><span foreground="{PALETTE["title"]}">{safe}</span></b>'
 
-    if result.balance is not None or (not result.sections and not result.available):
+    if result.balance is not None or (not result.sections and not result.available) or (
+        not result.sections and result.detail_rows
+    ):
         lines.append(_title(result.name))
-        if not result.available or result.balance is None:
+        if not result.available:
             msg = html.escape(f"  {loc['unavailable']}")
             lines.append(f'<span foreground="{PALETTE["dim"]}">{msg}</span>' if rich else msg)
             return lines
-        bal = result.balance
-        val_txt = html.escape(f"{bal.total:.2f} {bal.currency}")
-        lbl_txt = html.escape(f"  {loc['balance']:<8} ")
-        if rich:
-            col = _usd_color(bal.total, cfg)
-            lines.append(
-                f'<span foreground="{PALETTE["muted"]}">{lbl_txt}</span>'
-                f'<b><span foreground="{col}">{val_txt}</span></b>'
-            )
-        else:
-            lines.append(f"{lbl_txt}{val_txt}")
-        if bal.granted > 0:
-            det = html.escape(
-                f"  {loc['detail']:<8} {bal.topped_up:.2f} {loc['topped']} · {bal.granted:.2f} {loc['bonus']}"
-            )
-            lines.append(f'<span foreground="{PALETTE["muted"]}">{det}</span>' if rich else det)
+        if result.balance is not None:
+            bal = result.balance
+            val_txt = html.escape(f"{bal.total:.2f} {bal.currency}")
+            lbl_txt = html.escape(f"  {loc['balance']:<8} ")
+            if rich:
+                col = _usd_color(bal.total, cfg)
+                lines.append(
+                    f'<span foreground="{PALETTE["muted"]}">{lbl_txt}</span>'
+                    f'<b><span foreground="{col}">{val_txt}</span></b>'
+                )
+            else:
+                lines.append(f"{lbl_txt}{val_txt}")
+            if bal.granted > 0:
+                det = html.escape(
+                    f"  {loc['detail']:<8} {bal.topped_up:.2f} {loc['topped']} · {bal.granted:.2f} {loc['bonus']}"
+                )
+                lines.append(f'<span foreground="{PALETTE["muted"]}">{det}</span>' if rich else det)
+        for row_k, row_v in result.detail_rows:
+            k_s = html.escape(f"  {row_k:<10} ")
+            v_s = html.escape(row_v)
+            if rich:
+                lines.append(
+                    f'<span foreground="{PALETTE["muted"]}">{k_s}</span>'
+                    f'<span foreground="{PALETTE["title"]}">{v_s}</span>'
+                )
+            else:
+                lines.append(f"{k_s}{v_s}")
         return lines
 
     for idx, section in enumerate(result.sections):
@@ -230,6 +263,17 @@ def _format_provider_lines(
                 lines.append(line)
             else:
                 lines.append(html.escape(f"  {label:<8} {make_bar(val, bar_width)} {val:>3}%{rst}"))
+
+    for row_k, row_v in result.detail_rows:
+        k_s = html.escape(f"  {row_k:<8} ")
+        v_s = html.escape(row_v)
+        if rich:
+            lines.append(
+                f'<span foreground="{PALETTE["muted"]}">{k_s}</span>'
+                f'<span foreground="{PALETTE["title"]}">{v_s}</span>'
+            )
+        else:
+            lines.append(f"{k_s}{v_s}")
     return lines
 
 
@@ -243,14 +287,13 @@ def render_waybar_payload(
     highlight_id: str | None = None,
 ) -> dict[str, str]:
     loc = LABELS.get(str(cfg.get("locale", "en")), LABELS["en"])
-    display_mode = str(cfg.get("display_mode", "remaining"))
     rich = bool(cfg.get("rich_tooltip", True))
     tz = resolve_tz(str(cfg.get("timezone", "")))
 
     if len(results) == 1 and not include_names:
-        text = _short_value(results[0], display_mode)
+        text = _short_value(results[0], cfg)
     else:
-        parts = [f"{r.name.split()[0]} {_short_value(r, display_mode)}" for r in results]
+        parts = [f"{r.name.split()[0]} {_short_value(r, cfg)}" for r in results]
         text = " · ".join(parts)
 
     tip_items = tooltip_results if tooltip_results is not None else results
@@ -272,6 +315,41 @@ def render_waybar_payload(
         "tooltip": tooltip,
         "class": _severity(results, cfg),
     }
+
+
+def render_plain(results: list[ProviderResult], cfg: dict[str, Any], include_names: bool = True) -> str:
+    if len(results) == 1 and not include_names:
+        return _short_value(results[0], cfg)
+    return " · ".join(f"{r.name.split()[0]} {_short_value(r, cfg)}" for r in results)
+
+
+def render_polybar(results: list[ProviderResult], cfg: dict[str, Any], include_names: bool = True) -> str:
+    parts: list[str] = []
+    for res in results:
+        sev = _severity([res], cfg)
+        val = _short_value(res, cfg)
+        label = f"{res.name.split()[0]} {val}" if include_names or len(results) > 1 else val
+        if sev in ("warn", "crit"):
+            parts.append(f"%{{F{PALETTE[sev]}}}{label}%{{F-}}")
+        elif sev == "offline":
+            parts.append(f"%{{F{PALETTE['dim']}}}{label}%{{F-}}")
+        else:
+            parts.append(label)
+    return " · ".join(parts)
+
+
+def render_json_export(results: list[ProviderResult], cfg: dict[str, Any], updated_hhmm: str) -> str:
+    return json.dumps(
+        {
+            "updated": updated_hhmm,
+            "severity": _severity(results, cfg),
+            "providers": [
+                {**r.to_dict(), "short": _short_value(r, cfg)}
+                for r in results
+            ],
+        },
+        ensure_ascii=False,
+    )
 
 
 def dumps_waybar(payload: dict[str, str]) -> str:

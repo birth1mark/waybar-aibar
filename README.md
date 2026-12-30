@@ -1,23 +1,12 @@
 # waybar-aibar
 
-Configurable AI quota and API balance monitor for [Waybar](https://github.com/Alexays/Waybar), built strictly with the Python 3.11+ standard library (zero third-party runtime dependencies).
+[![CI](https://github.com/birth1mark/waybar-aibar/actions/workflows/ci.yml/badge.svg)](https://github.com/birth1mark/waybar-aibar/actions/workflows/ci.yml)
 
-Each enabled provider renders as its own Waybar module with an SVG brand icon, hover progress bars, reset countdowns, and a shared file cache so parallel Waybar modules trigger only one batch of requests.
+Configurable AI quota, API balance, and local VRAM monitor for [Waybar](https://github.com/Alexays/Waybar) (plus Polybar, Quickshell, and tmux), built strictly with the Python 3.11+ standard library (zero third-party runtime dependencies).
 
-```text
-Antigravity · Gemini
-  5h       █████░░░░░  52% (3h 15m · 01:36)
-  Weekly   ███████░░░  67% (4d 12h · 04/01 10:21)
+![waybar-aibar preview](docs/preview.svg)
 
-Claude Code
-  5h       ██████████  97% (3h 08m · 01:30)
-  Weekly   ██████████  99% (4d 12h · 04/01 10:00)
-
-DeepSeek API
-  Balance  8.21 USD
-
-Updated: 22:15  (click to refresh)
-```
+Each enabled provider renders with its own SVG brand icon, unified Pango-colored hover tooltip, reset countdowns, threshold notifications, and a shared `0600` cache.
 
 ## Supported Providers
 
@@ -31,6 +20,8 @@ Updated: 22:15  (click to refresh)
 | `openrouter` | `openrouter.ai/api/v1/credits` | Remaining credits (USD) | `OPENROUTER_API_KEY` |
 | `moonshot` | `api.moonshot.ai/v1/users/me/balance` | Available balance | `MOONSHOT_API_KEY` |
 | `siliconflow` | `api.siliconflow.com/v1/user/info` | Total balance | `SILICONFLOW_API_KEY` |
+| `openai_costs` | `api.openai.com/v1/organization/costs` | Monthly org spend (USD) | `OPENAI_ADMIN_KEY` |
+| `ollama` | `127.0.0.1:11434/api/ps` | Loaded model VRAM | Local Ollama daemon |
 
 ## Quick Start
 
@@ -47,24 +38,27 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.3.0
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.4.0
 ```
 
 Then copy `icons/*.svg` into `~/.config/waybar/icons/` and `config.example.toml` into `~/.config/waybar-aibar/config.toml`.
 
 ### Option 3: Download release archive
 
-Download the `v0.3.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.3.0), extract it, and run `./install.sh`.
+Download the `v0.4.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.4.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 
 ```bash
-waybar-aibar --provider claude         # JSON for one module (unified tooltip by default)
-waybar-aibar --all                     # Combined JSON for all enabled providers
-waybar-aibar --open claude             # Open provider usage dashboard in default browser
-waybar-aibar --refresh                 # Clear cache and send RTMIN+<signal> to Waybar
-waybar-aibar --list-providers          # List built-in provider IDs
-waybar-aibar --print-waybar-snippet    # Print JSONC + CSS matching your config.toml
+waybar-aibar --provider claude              # JSON for one module (unified tooltip by default)
+waybar-aibar --all                          # Combined JSON for all enabled providers
+waybar-aibar --all --format plain           # Compact text for tmux / Starship
+waybar-aibar --all --format polybar         # Polybar colored output
+waybar-aibar --all --format json            # Raw JSON export for Quickshell / eww
+waybar-aibar --open claude                  # Open provider usage dashboard in default browser
+waybar-aibar --refresh                      # Clear cache and send RTMIN+<signal> to Waybar
+waybar-aibar --list-providers               # List built-in provider IDs
+waybar-aibar --print-waybar-snippet         # Print JSONC + CSS matching your config.toml
 ```
 
 ## Documentation

@@ -36,6 +36,10 @@ class ProviderResult:
     available: bool
     sections: list[ProviderSection] = field(default_factory=list)
     balance: BalanceInfo | None = None
+    short_override: str | None = None
+    detail_rows: list[tuple[str, str]] = field(default_factory=list)
+    spend_usd: float | None = None
+    budget_usd: float | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -66,11 +70,16 @@ class ProviderResult:
                 if self.balance is not None
                 else None
             ),
+            "short_override": self.short_override,
+            "detail_rows": [[k, v] for k, v in self.detail_rows],
+            "spend_usd": self.spend_usd,
+            "budget_usd": self.budget_usd,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "ProviderResult":
         bal = data.get("balance")
+        raw_rows = data.get("detail_rows") or []
         return cls(
             id=data["id"],
             name=data["name"],
@@ -99,6 +108,10 @@ class ProviderResult:
                 if isinstance(bal, dict)
                 else None
             ),
+            short_override=data.get("short_override"),
+            detail_rows=[(str(r[0]), str(r[1])) for r in raw_rows if isinstance(r, (list, tuple)) and len(r) == 2],
+            spend_usd=float(data["spend_usd"]) if data.get("spend_usd") is not None else None,
+            budget_usd=float(data["budget_usd"]) if data.get("budget_usd") is not None else None,
         )
 
 

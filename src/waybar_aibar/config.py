@@ -11,6 +11,7 @@ from typing import Any
 DEFAULT_CONFIG: dict[str, Any] = {
     "enabled": ["antigravity", "claude", "deepseek"],
     "display_mode": "remaining",
+    "bar_metric": "lowest",
     "timezone": "",
     "cache_ttl": 25,
     "bar_width": 10,
@@ -23,6 +24,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "crit_pct": 10,
         "warn_usd": 2.0,
         "crit_usd": 0.5,
+    },
+    "notifications": {
+        "enabled": False,
+        "on_warn": True,
+        "on_crit": True,
+        "on_reset": True,
     },
     "providers": {
         "antigravity": {
@@ -73,6 +80,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "currency": "USD",
             "dashboard_url": "",
             "timeout": 10,
+        },
+        "openai_costs": {
+            "env_var": "OPENAI_ADMIN_KEY",
+            "scan_shell_rc": True,
+            "monthly_budget_usd": 0.0,
+            "dashboard_url": "",
+            "timeout": 10,
+        },
+        "ollama": {
+            "host": "http://127.0.0.1:11434",
+            "dashboard_url": "",
+            "timeout": 2,
         },
     },
 }

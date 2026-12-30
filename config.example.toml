@@ -3,6 +3,7 @@
 
 enabled = ["antigravity", "claude", "deepseek"]
 display_mode = "remaining" # "remaining" | "used"
+bar_metric = "lowest"      # "lowest" | "primary" | "5h" | "weekly"
 timezone = ""              # IANA timezone (e.g. "Europe/Lisbon"), empty = system local
 cache_ttl = 25             # Shared cache lifetime in seconds across Waybar modules
 bar_width = 10             # Unicode progress bar width in tooltip
@@ -16,6 +17,12 @@ warn_pct = 20              # Warning when remaining % falls below this (or used 
 crit_pct = 10              # Critical when remaining % falls below this
 warn_usd = 2.00            # Warning when API balance falls below this amount
 crit_usd = 0.50            # Critical when API balance falls below this amount
+
+[notifications]
+enabled = false            # Send desktop notifications via notify-send on state transitions
+on_warn = true
+on_crit = true
+on_reset = true
 
 [providers.antigravity]
 binary = "agy"
@@ -57,3 +64,13 @@ scan_shell_rc = true
 base_url = "https://api.siliconflow.com"
 currency = "USD"
 timeout = 10
+
+[providers.openai_costs]
+env_var = "OPENAI_ADMIN_KEY"
+scan_shell_rc = true
+monthly_budget_usd = 0.0
+timeout = 10
+
+[providers.ollama]
+host = "http://127.0.0.1:11434"
+timeout = 2

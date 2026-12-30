@@ -14,6 +14,7 @@ If no file exists, built-in defaults are used. See [`../config.example.toml`](..
 | :--- | :--- | :--- | :--- |
 | `enabled` | `list[str]` | `["antigravity", "claude", "deepseek"]` | Ordered list of active providers. Controls `--all` and `--print-waybar-snippet`. |
 | `display_mode` | `str` | `"remaining"` | `"remaining"` shows available quota %; `"used"` shows consumed quota %. |
+| `bar_metric` | `str` | `"lowest"` | Which window shows on the bar: `"lowest"` (most constrained), `"primary"`, `"5h"`, or `"weekly"`. |
 | `timezone` | `str` | `""` | IANA timezone name (for example `"Europe/Lisbon"` or `"UTC"`). Empty uses the local system timezone. |
 | `cache_ttl` | `int` | `25` | Shared cache lifetime in seconds. Prevents parallel Waybar modules from duplicating network requests. |
 | `bar_width` | `int` | `10` | Number of Unicode blocks (`█` / `░`) in tooltip progress bars. |
@@ -34,6 +35,17 @@ Alerts are always evaluated against remaining quota percentage and remaining USD
 | `crit_usd` | `float` | `0.50` | Emit `"class": "crit"` when any enabled balance drops below this USD amount. |
 
 When every provider in the rendered payload fails or has no local credentials, `waybar-aibar` emits `"class": "offline"`.
+
+## `[notifications]`
+
+Sends desktop notifications via `notify-send` only on state transitions (stored in `$XDG_RUNTIME_DIR/waybar-aibar-state.json` with `0600` permissions).
+
+| Key | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `bool` | `false` | Master switch for desktop notifications. |
+| `on_warn` | `bool` | `true` | Notify once when a provider crosses into `warn`. |
+| `on_crit` | `bool` | `true` | Notify once when a provider crosses into `crit`. |
+| `on_reset` | `bool` | `true` | Notify when a depleted window refreshes back to `>= 98%`. |
 
 ## `[providers.<id>]`
 
@@ -103,3 +115,19 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | `currency` | `"USD"` | Display currency label. |
 | `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.openai_costs]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `env_var` | `"OPENAI_ADMIN_KEY"` | Organization Admin API key environment variable. |
+| `monthly_budget_usd` | `0.0` | Optional monthly budget cap for progress bar and threshold alerts (`0` disables cap). |
+| `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
+| `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.ollama]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `host` | `"http://127.0.0.1:11434"` | Local Ollama API base URL. |
+| `timeout` | `2` | HTTP request timeout in seconds. |

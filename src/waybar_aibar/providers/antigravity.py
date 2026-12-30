@@ -32,6 +32,7 @@ def parse_antigravity_payload(data: dict[str, Any]) -> ProviderResult:
                 )
             )
         if windows:
+            windows.sort(key=lambda w: (0 if w.label == "5h" else 1, w.label))
             title = f"Antigravity · {gname.replace(' Models', '').replace(' models', '')}"
             sections.append(ProviderSection(title=title, windows=windows))
     return ProviderResult(

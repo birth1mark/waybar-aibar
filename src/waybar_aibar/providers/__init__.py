@@ -4,7 +4,18 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from . import antigravity, claude, codex, copilot, deepseek, moonshot, openrouter, siliconflow
+from . import (
+    antigravity,
+    claude,
+    codex,
+    copilot,
+    deepseek,
+    moonshot,
+    ollama,
+    openai_costs,
+    openrouter,
+    siliconflow,
+)
 from .base import ProviderResult
 
 PROVIDERS: dict[str, tuple[str, Callable[[dict[str, Any]], ProviderResult]]] = {
@@ -16,6 +27,8 @@ PROVIDERS: dict[str, tuple[str, Callable[[dict[str, Any]], ProviderResult]]] = {
     "openrouter": ("OpenRouter API credits", openrouter.fetch),
     "moonshot": ("Moonshot AI / Kimi balance", moonshot.fetch),
     "siliconflow": ("SiliconFlow API balance", siliconflow.fetch),
+    "openai_costs": ("OpenAI Org monthly spend", openai_costs.fetch),
+    "ollama": ("Local Ollama VRAM usage", ollama.fetch),
 }
 
 DASHBOARD_URLS: dict[str, str] = {
@@ -27,6 +40,8 @@ DASHBOARD_URLS: dict[str, str] = {
     "openrouter": "https://openrouter.ai/credits",
     "moonshot": "https://platform.moonshot.ai/console/account",
     "siliconflow": "https://cloud.siliconflow.com/expensebill",
+    "openai_costs": "https://platform.openai.com/usage",
+    "ollama": "http://127.0.0.1:11434/",
 }
 
 

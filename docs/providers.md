@@ -35,6 +35,14 @@ Each provider lives in its own module under `src/waybar_aibar/providers/` and fa
 ### `siliconflow`
 - Resolves `SILICONFLOW_API_KEY` and queries `<base_url>/v1/user/info` (`totalBalance`, `chargeBalance`, `balance`).
 
+### `openai_costs`
+- Resolves `OPENAI_ADMIN_KEY` and queries `https://api.openai.com/v1/organization/costs` from the first day of the current UTC month (`bucket_width=1d`).
+- Sums billed `amount.value` across buckets and optionally computes remaining percentage against `monthly_budget_usd`.
+
+### `ollama`
+- Queries `<host>/api/ps` on the local Ollama daemon (default `http://127.0.0.1:11434`).
+- Reports loaded model VRAM (`size_vram`) in GiB and GPU offload percentage per model, or `idle` when no models are loaded.
+
 ## Adding a New Provider
 
 1. Create `src/waybar_aibar/providers/<id>.py` exporting `fetch(cfg: dict[str, Any]) -> ProviderResult`.

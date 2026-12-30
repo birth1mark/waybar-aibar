@@ -15,6 +15,7 @@ from unittest import mock
 from waybar_aibar.cache import clear_cache, get_or_fetch
 from waybar_aibar.cli import build_waybar_snippet, main
 from waybar_aibar.config import DEFAULT_CONFIG, load_config
+from waybar_aibar.notify import process_notifications
 from waybar_aibar.providers import get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
@@ -23,9 +24,16 @@ from waybar_aibar.providers.codex import parse_codex_payload
 from waybar_aibar.providers.copilot import parse_copilot_payload
 from waybar_aibar.providers.deepseek import parse_deepseek_payload
 from waybar_aibar.providers.moonshot import parse_moonshot_payload
+from waybar_aibar.providers.ollama import parse_ollama_payload
+from waybar_aibar.providers.openai_costs import parse_openai_costs_payload
 from waybar_aibar.providers.openrouter import parse_openrouter_payload
 from waybar_aibar.providers.siliconflow import parse_siliconflow_payload
-from waybar_aibar.render import render_waybar_payload
+from waybar_aibar.render import (
+    render_json_export,
+    render_plain,
+    render_polybar,
+    render_waybar_payload,
+)
 
 
 class ProviderParsingTests(unittest.TestCase):
@@ -38,14 +46,14 @@ class ProviderParsingTests(unittest.TestCase):
                             "name": "Gemini Models",
                             "buckets": [
                                 {
-                                    "window": "5h",
-                                    "remaining_fraction": 0.64,
-                                    "reset_time": "2026-01-01T12:00:00Z",
-                                },
-                                {
                                     "window": "weekly",
                                     "remaining_fraction": 0.80,
                                     "reset_time": "2026-01-05T10:00:00Z",
+                                },
+                                {
+                                    "window": "5h",
+                                    "remaining_fraction": 0.64,
+                                    "reset_time": "2026-01-01T12:00:00Z",
                                 },
                             ],
                         }
@@ -57,7 +65,9 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertTrue(res.available)
         self.assertEqual(len(res.sections), 1)
         self.assertEqual(res.sections[0].title, "Antigravity · Gemini")
+        self.assertEqual(res.sections[0].windows[0].label, "5h")
         self.assertEqual(res.sections[0].windows[0].remaining_pct, 64)
+        self.assertEqual(res.sections[0].windows[1].label, "weekly")
         self.assertEqual(res.sections[0].windows[1].remaining_pct, 80)
 
     def test_parse_claude(self) -> None:
@@ -135,6 +145,30 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertTrue(res.available)
         assert res.balance is not None
         self.assertAlmostEqual(res.balance.total, 88.88)
+
+    def test_parse_ollama_active_and_idle(self) -> None:
+        idle = parse_ollama_payload({"models": []})
+        self.assertTrue(idle.available)
+        self.assertEqual(idle.short_override, "idle")
+
+        active = parse_ollama_payload(
+            {"models": [{"name": "qwen2.5:7b", "size": 5000000000, "size_vram": 5000000000}]}
+        )
+        self.assertTrue(active.available)
+        self.assertEqual(active.short_override, "4.7G")
+        self.assertEqual(active.detail_rows[0][0], "qwen2.5:7b")
+
+    def test_parse_openai_costs_with_budget(self) -> None:
+        sample = {
+            "data": [
+                {"results": [{"amount": {"value": 12.5, "currency": "usd"}}]},
+                {"results": [{"amount": {"value": 2.5, "currency": "usd"}}]},
+            ]
+        }
+        res = parse_openai_costs_payload(sample, monthly_budget_usd=60.0)
+        self.assertTrue(res.available)
+        self.assertEqual(res.short_override, "$15.00")
+        self.assertEqual(res.sections[0].windows[0].remaining_pct, 75)
 
 
 class RenderAndThresholdTests(unittest.TestCase):
@@ -271,6 +305,60 @@ class CacheConfigAndCliTests(unittest.TestCase):
             args, _ = popen_mock.call_args
             self.assertEqual(args[0], ["xdg-open", "https://platform.deepseek.com/usage"])
         self.assertEqual(main(["--open", "nonexistent"]), 1)
+
+    def test_bar_metric_and_export_formats(self) -> None:
+        res = ProviderResult(
+            id="antigravity",
+            name="Antigravity",
+            available=True,
+            sections=[
+                ProviderSection(
+                    title="Antigravity · Gemini",
+                    windows=[QuotaWindow(label="5h", remaining_pct=30), QuotaWindow(label="weekly", remaining_pct=70)],
+                )
+            ],
+        )
+        self.assertEqual(render_plain([res], {**DEFAULT_CONFIG, "bar_metric": "lowest"}, include_names=False), "30%")
+        self.assertEqual(render_plain([res], {**DEFAULT_CONFIG, "bar_metric": "weekly"}, include_names=False), "70%")
+        poly = render_polybar([res], {**DEFAULT_CONFIG, "bar_metric": "lowest", "thresholds": {"warn_pct": 40, "crit_pct": 10}})
+        self.assertIn("%{F#d4a373}", poly)
+        exported = json.loads(render_json_export([res], DEFAULT_CONFIG, "12:00"))
+        self.assertEqual(exported["providers"][0]["short"], "30%")
+
+    def test_notifications_transitions_and_dedup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            sent: list[tuple[str, str, str]] = []
+            cfg = {**DEFAULT_CONFIG, "notifications": {"enabled": True, "on_warn": True, "on_crit": True, "on_reset": True}}
+
+            def _send(urg: str, title: str, body: str) -> None:
+                sent.append((urg, title, body))
+
+            def _mk(pct: int) -> list[ProviderResult]:
+                return [
+                    ProviderResult(
+                        id="claude",
+                        name="Claude Code",
+                        available=True,
+                        sections=[ProviderSection(title="Claude Code", windows=[QuotaWindow(label="5h", remaining_pct=pct)])],
+                    )
+                ]
+
+            self.assertEqual(process_notifications(_mk(50), cfg, state_path=state_path, sender=_send), [])
+            process_notifications(_mk(15), cfg, state_path=state_path, sender=_send)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0][0], "normal")
+            # Repeated warn does not spam
+            process_notifications(_mk(14), cfg, state_path=state_path, sender=_send)
+            self.assertEqual(len(sent), 1)
+            # Drop to crit fires once
+            process_notifications(_mk(5), cfg, state_path=state_path, sender=_send)
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(sent[1][0], "critical")
+            # Reset back to 100% fires reset notice
+            process_notifications(_mk(100), cfg, state_path=state_path, sender=_send)
+            self.assertEqual(len(sent), 3)
+            self.assertEqual(sent[2][0], "low")
 
 
 if __name__ == "__main__":

@@ -14,9 +14,17 @@ from typing import Any
 from . import __version__
 from .cache import clear_cache, get_or_fetch
 from .config import load_config
+from .notify import process_notifications
 from .providers import PROVIDERS, fetch_provider, get_dashboard_url, list_providers
 from .providers.base import ProviderResult
-from .render import dumps_waybar, render_waybar_payload, resolve_tz
+from .render import (
+    dumps_waybar,
+    render_json_export,
+    render_plain,
+    render_polybar,
+    render_waybar_payload,
+    resolve_tz,
+)
 
 
 def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]:
@@ -26,11 +34,16 @@ def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]
     def _run(pid: str) -> ProviderResult:
         return fetch_provider(pid, provider_cfgs.get(pid, {}))
 
+    ordered_results: list[ProviderResult] = []
     results: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(target_ids))) as pool:
-        future_map = {pool.submit(_run, pid): pid for pid in target_ids}
-        for future, pid in future_map.items():
-            results[pid] = future.result().to_dict()
+        future_map = {pid: pool.submit(_run, pid) for pid in target_ids}
+        for pid in target_ids:
+            res = future_map[pid].result()
+            ordered_results.append(res)
+            results[pid] = res.to_dict()
+
+    process_notifications(ordered_results, cfg)
 
     return {
         "ts": time.time(),
@@ -147,8 +160,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--config", help="Path to config.toml")
-    parser.add_argument("--provider", help="Render JSON for a single provider")
-    parser.add_argument("--all", action="store_true", help="Render combined JSON for all enabled providers")
+    parser.add_argument("--provider", help="Render output for a single provider")
+    parser.add_argument("--all", action="store_true", help="Render combined output for all enabled providers")
+    parser.add_argument(
+        "--format",
+        choices=("waybar", "json", "plain", "polybar"),
+        default="waybar",
+        help="Output format (default: waybar)",
+    )
     parser.add_argument("--open", metavar="PROVIDER", help="Open provider usage dashboard in default browser")
     parser.add_argument("--refresh", action="store_true", help="Clear cache and signal Waybar to refresh")
     parser.add_argument("--signal", type=int, help="RTMIN offset for --refresh (default from config)")
@@ -177,8 +196,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.open:
         return _open_dashboard(cfg, args.open)
 
+    primary, all_enabled, updated = _load_results(cfg, pid=args.provider)
+    include_names = args.provider is None
+
+    if args.format == "plain":
+        print(render_plain(primary, cfg, include_names=include_names))
+        return 0
+    if args.format == "polybar":
+        print(render_polybar(primary, cfg, include_names=include_names))
+        return 0
+    if args.format == "json":
+        print(render_json_export(primary, cfg, updated))
+        return 0
+
     if args.provider:
-        primary, all_enabled, updated = _load_results(cfg, pid=args.provider)
         scope = str(cfg.get("tooltip_scope", "all"))
         tip_items = all_enabled if scope == "all" else primary
         payload = render_waybar_payload(
@@ -189,11 +220,9 @@ def main(argv: list[str] | None = None) -> int:
             tooltip_results=tip_items,
             highlight_id=args.provider,
         )
-        print(dumps_waybar(payload))
-        return 0
+    else:
+        payload = render_waybar_payload(primary, cfg, updated, include_names=True)
 
-    primary, _, updated = _load_results(cfg, pid=None)
-    payload = render_waybar_payload(primary, cfg, updated, include_names=True)
     print(dumps_waybar(payload))
     return 0
 

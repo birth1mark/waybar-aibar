@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0 (2026-12-30)
+
+- Added `ollama` (local VRAM monitor via `/api/ps`) and `openai_costs` (Organization monthly spend via `/v1/organization/costs`), bringing total built-in providers to 10.
+- Added `bar_metric` (`lowest`, `primary`, `5h`, `weekly`) and sorted `antigravity` windows so `5h` always precedes `weekly`.
+- Added `[notifications]` support (`notify-send` on `warn`/`crit` transitions and window resets) backed by a `0600` state file.
+- Added `--format` (`waybar`, `json`, `plain`, `polybar`) for Quickshell, eww, Polybar, tmux, and Starship.
+- Added GitHub Actions CI matrix (Python 3.11, 3.12, 3.13) and `docs/preview.svg`.
+
 ## v0.3.0 (2026-12-30)
 
 - Unified hover dashboard (`tooltip_scope = "all"` by default) across all enabled providers with active-module highlight (`▸`).
