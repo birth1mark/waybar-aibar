@@ -88,10 +88,8 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
     hover_selectors = ",\n".join(f"#custom-ai-{pid}:hover" for pid in enabled)
     css_lines = [
         "#ai-quota {",
-        "  margin: 3px 2px;",
-        "  border-radius: 6px;",
-        "  background-color: rgba(30, 30, 34, 0.72);",
-        "  border: 1px solid rgba(255, 255, 255, 0.06);",
+        "  background: transparent;",
+        "  border: none;",
         "}",
         "",
         selectors + " {",
@@ -104,8 +102,7 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
         "}",
         "",
         hover_selectors + " {",
-        "  background-color: #27272a;",
-        "  border-radius: 5px;",
+        "  background-color: #222226;",
         "  color: #ececef;",
         "}",
         "",

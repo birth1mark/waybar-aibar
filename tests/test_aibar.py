@@ -252,6 +252,7 @@ class CacheConfigAndCliTests(unittest.TestCase):
         self.assertIn("custom/ai-antigravity", snippet)
         self.assertIn("waybar-aibar --open claude", snippet)
         self.assertIn("#ai-quota {", snippet)
+        self.assertIn("background: transparent;", snippet)
         self.assertIn('url("icons/claude.svg")', snippet)
         self.assertEqual(main(["--list-providers"]), 0)
         # Ensure cache JSON serialization never embeds secrets when rendering
