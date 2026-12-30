@@ -21,6 +21,20 @@ Each provider lives in its own module under `src/waybar_aibar/providers/` and fa
 - Resolves `OPENROUTER_API_KEY` using the same lookup helper.
 - Sends an authenticated `GET` to `https://openrouter.ai/api/v1/credits` and computes remaining balance (`total_credits - total_usage`).
 
+### `codex`
+- Reads `access_token` and `account_id` (falling back to the JWT `id_token` claim `https://api.openai.com/auth.chatgpt_account_id`) from `~/.codex/auth.json`.
+- Sends an authenticated `GET` to `https://chatgpt.com/backend-api/wham/usage` and extracts primary and secondary rate-limit windows.
+
+### `copilot`
+- Resolves a GitHub token from `COPILOT_GITHUB_TOKEN`, `GITHUB_TOKEN`, `~/.config/github-copilot/{apps,hosts}.json`, or `gh auth token`.
+- Sends an authenticated `GET` to `https://api.github.com/copilot_internal/user` and reads `quota_snapshots.premium_interactions`.
+
+### `moonshot`
+- Resolves `MOONSHOT_API_KEY` and queries `<base_url>/v1/users/me/balance` (`available_balance`, `cash_balance`, `voucher_balance`).
+
+### `siliconflow`
+- Resolves `SILICONFLOW_API_KEY` and queries `<base_url>/v1/user/info` (`totalBalance`, `chargeBalance`, `balance`).
+
 ## Adding a New Provider
 
 1. Create `src/waybar_aibar/providers/<id>.py` exporting `fetch(cfg: dict[str, Any]) -> ProviderResult`.

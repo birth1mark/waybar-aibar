@@ -16,8 +16,12 @@ from waybar_aibar.config import DEFAULT_CONFIG, load_config
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
 from waybar_aibar.providers.claude import parse_claude_payload
+from waybar_aibar.providers.codex import parse_codex_payload
+from waybar_aibar.providers.copilot import parse_copilot_payload
 from waybar_aibar.providers.deepseek import parse_deepseek_payload
+from waybar_aibar.providers.moonshot import parse_moonshot_payload
 from waybar_aibar.providers.openrouter import parse_openrouter_payload
+from waybar_aibar.providers.siliconflow import parse_siliconflow_payload
 from waybar_aibar.render import render_waybar_payload
 
 
@@ -87,6 +91,47 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertTrue(res.available)
         assert res.balance is not None
         self.assertAlmostEqual(res.balance.total, 14.75)
+
+    def test_parse_codex(self) -> None:
+        sample = {
+            "rate_limit": {
+                "primary_window": {"used_percent": 25.0, "limit_window_seconds": 18000, "reset_at": 1767268800},
+                "secondary_window": {"used_percent": 10.0, "limit_window_seconds": 604800, "reset_at": 1767600000},
+            }
+        }
+        res = parse_codex_payload(sample)
+        self.assertTrue(res.available)
+        self.assertEqual(res.sections[0].windows[0].label, "5h")
+        self.assertEqual(res.sections[0].windows[0].remaining_pct, 75)
+        self.assertEqual(res.sections[0].windows[1].label, "weekly")
+        self.assertEqual(res.sections[0].windows[1].remaining_pct, 90)
+
+    def test_parse_copilot(self) -> None:
+        sample = {
+            "quota_snapshots": {
+                "premium_interactions": {"percent_remaining": 81.66, "reset_date": "2027-02-01T00:00:00Z", "unlimited": False},
+                "chat": {"unlimited": True},
+            }
+        }
+        res = parse_copilot_payload(sample)
+        self.assertTrue(res.available)
+        self.assertEqual(res.sections[0].windows[0].label, "premium")
+        self.assertEqual(res.sections[0].windows[0].remaining_pct, 82)
+
+    def test_parse_moonshot(self) -> None:
+        sample = {"available_balance": 14.5, "cash_balance": 10.0, "voucher_balance": 4.5}
+        res = parse_moonshot_payload(sample)
+        self.assertTrue(res.available)
+        assert res.balance is not None
+        self.assertEqual(res.balance.total, 14.5)
+        self.assertEqual(res.balance.granted, 4.5)
+
+    def test_parse_siliconflow(self) -> None:
+        sample = {"code": 20000, "data": {"balance": "0.88", "chargeBalance": "88.00", "totalBalance": "88.88"}}
+        res = parse_siliconflow_payload(sample)
+        self.assertTrue(res.available)
+        assert res.balance is not None
+        self.assertAlmostEqual(res.balance.total, 88.88)
 
 
 class RenderAndThresholdTests(unittest.TestCase):

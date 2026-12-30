@@ -32,3 +32,26 @@ timeout = 10
 env_var = "OPENROUTER_API_KEY"
 scan_shell_rc = true
 timeout = 10
+
+[providers.codex]
+auth_path = "~/.codex/auth.json"
+timeout = 10
+
+[providers.copilot]
+env_var = "COPILOT_GITHUB_TOKEN"
+scan_shell_rc = true
+timeout = 10
+
+[providers.moonshot]
+env_var = "MOONSHOT_API_KEY"
+scan_shell_rc = true
+base_url = "https://api.moonshot.ai"
+currency = "USD"
+timeout = 10
+
+[providers.siliconflow]
+env_var = "SILICONFLOW_API_KEY"
+scan_shell_rc = true
+base_url = "https://api.siliconflow.com"
+currency = "USD"
+timeout = 10

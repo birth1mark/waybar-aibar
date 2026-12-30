@@ -25,8 +25,12 @@ Updated: 22:15  (click to refresh)
 | :--- | :--- | :--- | :--- |
 | `antigravity` | `agy usage --json` | Remaining % (5h & weekly) | Antigravity CLI (`agy`) logged in |
 | `claude` | Anthropic OAuth usage endpoint | Remaining % (5h & weekly) | `~/.claude/.credentials.json` |
+| `codex` | `chatgpt.com/backend-api/wham/usage` | Remaining % (5h & weekly) | `~/.codex/auth.json` |
+| `copilot` | `api.github.com/copilot_internal/user` | Premium quota % remaining | `COPILOT_GITHUB_TOKEN`, `GITHUB_TOKEN`, `~/.config/github-copilot/`, or `gh` |
 | `deepseek` | `api.deepseek.com/user/balance` | Account balance (USD) | `DEEPSEEK_API_KEY` |
 | `openrouter` | `openrouter.ai/api/v1/credits` | Remaining credits (USD) | `OPENROUTER_API_KEY` |
+| `moonshot` | `api.moonshot.ai/v1/users/me/balance` | Available balance | `MOONSHOT_API_KEY` |
+| `siliconflow` | `api.siliconflow.com/v1/user/info` | Total balance | `SILICONFLOW_API_KEY` |
 
 ## Quick Start
 
@@ -43,14 +47,14 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.1.0
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.2.0
 ```
 
 Then copy `icons/*.svg` into `~/.config/waybar/icons/` and `config.example.toml` into `~/.config/waybar-aibar/config.toml`.
 
 ### Option 3: Download release archive
 
-Download the `v0.1.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.1.0), extract it, and run `./install.sh`.
+Download the `v0.2.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.2.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 

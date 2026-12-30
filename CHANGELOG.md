@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 (2026-12-30)
+
+- Added 4 new providers (`codex`, `copilot`, `moonshot`, `siliconflow`) bringing total built-in providers to 8.
+- Added SVG brand icons for `codex`, `copilot`, `moonshot`, and `siliconflow`.
+- Added unit tests for all 8 provider payload parsers and updated configuration docs.
+
 ## v0.1.0 (2026-12-30)
 
 Initial public release.

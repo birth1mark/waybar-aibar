@@ -64,3 +64,38 @@ When every provider in the rendered payload fails or has no local credentials, `
 | `env_var` | `"OPENROUTER_API_KEY"` | Environment variable holding the API key. |
 | `scan_shell_rc` | `true` | Fallback scan of `~/.bashrc`, `~/.zshrc`, and `~/.profile`. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.codex]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `auth_path` | `"~/.codex/auth.json"` | Path to Codex CLI OAuth JSON file. |
+| `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.copilot]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `env_var` | `"COPILOT_GITHUB_TOKEN"` | Primary environment variable (falls back to `GITHUB_TOKEN`, `~/.config/github-copilot/`, or `gh auth token`). |
+| `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
+| `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.moonshot]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `env_var` | `"MOONSHOT_API_KEY"` | Environment variable holding the API key. |
+| `base_url` | `"https://api.moonshot.ai"` | API base URL (`https://api.moonshot.cn` for China mainland). |
+| `currency` | `"USD"` | Display currency label. |
+| `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
+| `timeout` | `10` | HTTP request timeout in seconds. |
+
+### `[providers.siliconflow]`
+
+| Key | Default | Description |
+| :--- | :--- | :--- |
+| `env_var` | `"SILICONFLOW_API_KEY"` | Environment variable holding the API key. |
+| `base_url` | `"https://api.siliconflow.com"` | API base URL (`https://api.siliconflow.cn` for China mainland). |
+| `currency` | `"USD"` | Display currency label. |
+| `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
+| `timeout` | `10` | HTTP request timeout in seconds. |

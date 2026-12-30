@@ -13,6 +13,7 @@ from .providers.base import ProviderResult, QuotaWindow
 LABELS = {
     "en": {
         "weekly": "Weekly",
+        "premium": "Premium",
         "balance": "Balance",
         "detail": "Detail",
         "topped": "topped up",
@@ -23,6 +24,7 @@ LABELS = {
     },
     "pt": {
         "weekly": "Semanal",
+        "premium": "Premium",
         "balance": "Saldo",
         "detail": "Detalhe",
         "topped": "carregado",
@@ -145,7 +147,7 @@ def _format_provider_lines(
             lines.append("")
         lines.append(section.title)
         for win in section.windows:
-            label = loc["weekly"] if win.label == "weekly" else win.label
+            label = loc.get(win.label, win.label)
             val = _display_pct(win, display_mode)
             rst = format_reset(win.reset_at, tz, now=now)
             lines.append(f"  {label:<8} {make_bar(val, bar_width)} {val:>3}%{rst}")

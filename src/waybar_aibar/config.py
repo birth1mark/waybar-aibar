@@ -41,6 +41,29 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "scan_shell_rc": True,
             "timeout": 10,
         },
+        "codex": {
+            "auth_path": "~/.codex/auth.json",
+            "timeout": 10,
+        },
+        "copilot": {
+            "env_var": "COPILOT_GITHUB_TOKEN",
+            "scan_shell_rc": True,
+            "timeout": 10,
+        },
+        "moonshot": {
+            "env_var": "MOONSHOT_API_KEY",
+            "scan_shell_rc": True,
+            "base_url": "https://api.moonshot.ai",
+            "currency": "USD",
+            "timeout": 10,
+        },
+        "siliconflow": {
+            "env_var": "SILICONFLOW_API_KEY",
+            "scan_shell_rc": True,
+            "base_url": "https://api.siliconflow.com",
+            "currency": "USD",
+            "timeout": 10,
+        },
     },
 }
 
