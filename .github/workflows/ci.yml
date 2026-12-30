@@ -20,10 +20,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run unit tests
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v
-      - name: Validate configs and scripts
+      - name: Validate configs, SVGs, and CLI init
         run: |
           bash -n install.sh
           python3 -m json.tool waybar/config.snippet.jsonc >/dev/null
-          python3 -c "import tomllib, xml.etree.ElementTree as ET; tomllib.load(open('config.example.toml', 'rb')); tomllib.load(open('pyproject.toml', 'rb')); ET.parse('docs/preview.svg')"
+          python3 -c "import glob, tomllib, xml.etree.ElementTree as ET; tomllib.load(open('config.example.toml', 'rb')); tomllib.load(open('pyproject.toml', 'rb')); [ET.parse(p) for p in ['docs/preview.svg', *glob.glob('src/waybar_aibar/assets/icons/*.svg')]]"
+          TMP_XDG="$(mktemp -d)"
+          XDG_CONFIG_HOME="$TMP_XDG" PYTHONPATH=src python3 -m waybar_aibar.cli --init
           PYTHONPATH=src python3 -m waybar_aibar.cli --list-providers
           PYTHONPATH=src python3 -m waybar_aibar.cli --print-waybar-snippet >/dev/null

@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
 import tempfile
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+from waybar_aibar.assets import init_user_setup, iter_icon_files
 from waybar_aibar.cache import clear_cache, get_or_fetch
 from waybar_aibar.cli import build_waybar_snippet, main
 from waybar_aibar.config import DEFAULT_CONFIG, load_config
 from waybar_aibar.notify import process_notifications
-from waybar_aibar.providers import get_dashboard_url
+from waybar_aibar.providers import PROVIDERS, get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
 from waybar_aibar.providers.claude import parse_claude_payload
@@ -359,6 +363,49 @@ class CacheConfigAndCliTests(unittest.TestCase):
             process_notifications(_mk(100), cfg, state_path=state_path, sender=_send)
             self.assertEqual(len(sent), 3)
             self.assertEqual(sent[2][0], "low")
+
+    def test_bundled_icons_and_init_setup(self) -> None:
+        icons = dict(iter_icon_files())
+        for pid in PROVIDERS:
+            fname = f"{pid}.svg"
+            self.assertIn(fname, icons)
+            ET.fromstring(icons[fname])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "waybar-aibar" / "config.toml"
+            icons_dir = Path(tmp) / "waybar" / "icons"
+            res = init_user_setup(force=False, config_path=cfg_file, waybar_icons_dir=icons_dir)
+            self.assertTrue(res["config_created"])
+            self.assertEqual(len(res["icons_copied"]), len(icons))
+            with cfg_file.open("rb") as f:
+                parsed = tomllib.load(f)
+            self.assertIn("enabled", parsed)
+
+            res2 = init_user_setup(force=False, config_path=cfg_file, waybar_icons_dir=icons_dir)
+            self.assertFalse(res2["config_created"])
+            self.assertEqual(len(res2["icons_copied"]), 0)
+            self.assertEqual(len(res2["icons_skipped"]), len(icons))
+
+    def test_check_command_safe_output(self) -> None:
+        fake_fetch = {
+            "ts": 1.0,
+            "updated": "12:00",
+            "providers": {
+                "antigravity": ProviderResult(id="antigravity", name="Antigravity", available=True, short_override="50%").to_dict(),
+                "claude": ProviderResult(id="claude", name="Claude Code", available=False).to_dict(),
+                "deepseek": ProviderResult(id="deepseek", name="DeepSeek API", available=True, balance=BalanceInfo(total=9.0)).to_dict(),
+            },
+        }
+        buf = io.StringIO()
+        with mock.patch("waybar_aibar.cli._fetch_enabled", return_value=fake_fetch):
+            with redirect_stdout(buf):
+                rc = main(["--check"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("antigravity", out)
+        self.assertIn("ok (50%)", out)
+        self.assertIn("offline (--)", out)
+        self.assertNotIn("sk-", out)
 
 
 if __name__ == "__main__":

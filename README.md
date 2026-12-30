@@ -38,18 +38,19 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.4.0
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.5.0
+waybar-aibar --init
 ```
-
-Then copy `icons/*.svg` into `~/.config/waybar/icons/` and `config.example.toml` into `~/.config/waybar-aibar/config.toml`.
 
 ### Option 3: Download release archive
 
-Download the `v0.4.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.4.0), extract it, and run `./install.sh`.
+Download the `v0.5.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.5.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 
 ```bash
+waybar-aibar --init                         # Copy config.toml and SVG icons to XDG config dirs
+waybar-aibar --check                        # Verify config, icons, and live provider status
 waybar-aibar --provider claude              # JSON for one module (unified tooltip by default)
 waybar-aibar --all                          # Combined JSON for all enabled providers
 waybar-aibar --all --format plain           # Compact text for tmux / Starship
@@ -74,6 +75,6 @@ waybar-aibar --print-waybar-snippet         # Print JSONC + CSS matching your co
 - Credentials are read locally from environment variables, optional shell rc files (`scan_shell_rc = true`), or `~/.claude/.credentials.json`.
 - Tokens and API keys are never written to the cache file (`$XDG_RUNTIME_DIR/waybar-aibar-cache.json`, created with `0600` permissions); only numeric percentages, balances, and reset timestamps are stored.
 
-## License
+## License & Notices
 
-[MIT](LICENSE)
+Code and original artwork are licensed under [MIT](LICENSE). See [NOTICE.md](NOTICE.md) for third-party brand icon attributions.

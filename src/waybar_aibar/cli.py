@@ -12,12 +12,14 @@ from datetime import datetime
 from typing import Any
 
 from . import __version__
-from .cache import clear_cache, get_or_fetch
-from .config import load_config
+from .assets import default_waybar_icons_dir, init_user_setup
+from .cache import clear_cache, default_cache_path, get_or_fetch
+from .config import default_config_path, load_config
 from .notify import process_notifications
 from .providers import PROVIDERS, fetch_provider, get_dashboard_url, list_providers
 from .providers.base import ProviderResult
 from .render import (
+    _short_value,
     dumps_waybar,
     render_json_export,
     render_plain,
@@ -153,6 +155,48 @@ def _open_dashboard(cfg: dict[str, Any], pid: str) -> int:
     return 0
 
 
+def _run_init(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    cfg_override = Path(args.config).expanduser() if args.config else None
+    summary = init_user_setup(force=bool(args.force), config_path=cfg_override)
+    cfg_status = "created" if summary["config_created"] else "kept existing"
+    print(f"Config ({cfg_status}): {summary['config_path']}")
+    copied = len(summary["icons_copied"])
+    skipped = len(summary["icons_skipped"])
+    print(f"Icons ({summary['icons_dir']}): {copied} copied, {skipped} kept")
+    return 0
+
+
+def _run_check(cfg: dict[str, Any], config_arg: str | None) -> int:
+    from pathlib import Path
+
+    cfg_path = Path(config_arg).expanduser() if config_arg else default_config_path()
+    cfg_state = "found" if cfg_path.is_file() else "using built-in defaults"
+    print(f"Config:        {cfg_path} ({cfg_state})")
+    print(f"Cache:         {default_cache_path()} (ttl={cfg.get('cache_ttl', 25)}s)")
+    notif_on = bool(cfg.get("notifications", {}).get("enabled", False))
+    print(f"Notifications: {'enabled' if notif_on else 'disabled'}")
+
+    icons_dir = default_waybar_icons_dir()
+    enabled = [str(x) for x in cfg.get("enabled", [])]
+    fetched = _fetch_enabled(cfg, enabled)
+    raw_map = fetched.get("providers", {})
+    print("Providers:")
+    for pid in enabled:
+        icon_ok = (icons_dir / f"{pid}.svg").is_file()
+        res = (
+            ProviderResult.from_dict(raw_map[pid])
+            if pid in raw_map
+            else ProviderResult(id=pid, name=pid, available=False)
+        )
+        val = _short_value(res, cfg)
+        status = f"ok ({val})" if res.available else "offline (--)"
+        icon_lbl = "icon ok" if icon_ok else "icon missing (run --init)"
+        print(f"  - {pid:<13} {status:<18} [{icon_lbl}]")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="waybar-aibar",
@@ -160,6 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--config", help="Path to config.toml")
+    parser.add_argument("--init", action="store_true", help="Initialize user config.toml and Waybar SVG icons")
+    parser.add_argument("--force", action="store_true", help="Overwrite existing files during --init")
+    parser.add_argument("--check", action="store_true", help="Verify config, icons, and live provider status")
     parser.add_argument("--provider", help="Render output for a single provider")
     parser.add_argument("--all", action="store_true", help="Render combined output for all enabled providers")
     parser.add_argument(
@@ -179,7 +226,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.init:
+        return _run_init(args)
+
     cfg = load_config(args.config)
+
+    if args.check:
+        return _run_check(cfg, args.config)
 
     if args.list_providers:
         for pid, desc in list_providers():

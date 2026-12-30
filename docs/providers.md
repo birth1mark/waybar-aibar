@@ -49,4 +49,4 @@ Each provider lives in its own module under `src/waybar_aibar/providers/` and fa
 2. Return `ProviderResult(id=..., name=..., available=True, sections=[...], balance=...)` on success, or `ProviderResult(id=..., name=..., available=False)` on error.
 3. Register the provider in `src/waybar_aibar/providers/__init__.py` inside `PROVIDERS`.
 4. Add default provider settings in `src/waybar_aibar/config.py` and `config.example.toml`.
-5. Place a 24x24 SVG brand icon at `icons/<id>.svg` and add unit tests using synthetic fixtures in `tests/test_aibar.py`.
+5. Place a 24x24 SVG brand icon at `src/waybar_aibar/assets/icons/<id>.svg` and add unit tests using synthetic fixtures in `tests/test_aibar.py`.

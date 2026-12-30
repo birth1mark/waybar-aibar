@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0 (2026-12-30)
+
+- Added `waybar-aibar --init` (with `--force`) to initialize `~/.config/waybar-aibar/config.toml` and copy bundled SVG icons into `~/.config/waybar/icons/`, decoupling user setup from system/package installation.
+- Added `waybar-aibar --check` for secret-safe verification of config, icons, and live provider reachability.
+- Bundled SVG icons inside `waybar_aibar.assets` via `pyproject.toml` `package-data`.
+- Replaced `antigravity.svg` with an original MIT-licensed geometric SVG and added `NOTICE.md` for full MIT packaging clarity.
+
 ## v0.4.0 (2026-12-30)
 
 - Added `ollama` (local VRAM monitor via `/api/ps`) and `openai_costs` (Organization monthly spend via `/v1/organization/costs`), bringing total built-in providers to 10.
