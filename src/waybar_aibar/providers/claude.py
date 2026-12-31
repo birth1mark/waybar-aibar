@@ -10,9 +10,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow
+from ..cache import atomic_write_json, locked_file, read_private_json, runtime_path
+from .base import ProviderResult, ProviderSection, QuotaWindow, status_note_for_exception
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+REFRESH_COOLDOWN = 15.0
 
 
 def parse_claude_payload(data: dict[str, Any]) -> ProviderResult:
@@ -56,6 +58,21 @@ def _is_expired(expires_at_ms: float | None, now: float | None = None) -> bool:
 
 
 def _refresh_via_cli(binary: str, timeout: int) -> bool:
+    """Run at most one CLI refresh at a time; reuse a recent outcome."""
+    stamp = runtime_path("claude-refresh.json")
+    try:
+        with locked_file(runtime_path("claude-refresh.lock")):
+            last = read_private_json(stamp)
+            if isinstance(last, dict) and 0 <= time.time() - float(last.get("ts", 0)) < REFRESH_COOLDOWN:
+                return bool(last.get("ok"))
+            ok = _run_claude_cli(binary, timeout)
+            atomic_write_json(stamp, {"ts": time.time(), "ok": ok})
+            return ok
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _run_claude_cli(binary: str, timeout: int) -> bool:
     try:
         proc = subprocess.run(
             [binary, "-p", "ok", "--model", "haiku", "--no-session-persistence"],
@@ -126,6 +143,6 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
             return ProviderResult(id="claude", name="Claude Code", available=False, status_note="token_expired")
         if exc.code == 429:
             return ProviderResult(id="claude", name="Claude Code", available=False, status_note="rate_limited")
-        return ProviderResult(id="claude", name="Claude Code", available=False)
-    except Exception:
-        return ProviderResult(id="claude", name="Claude Code", available=False)
+        return ProviderResult(id="claude", name="Claude Code", available=False, status_note=status_note_for_exception(exc))
+    except Exception as exc:
+        return ProviderResult(id="claude", name="Claude Code", available=False, status_note=status_note_for_exception(exc))

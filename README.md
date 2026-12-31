@@ -15,8 +15,8 @@ Each enabled provider renders with its own SVG brand icon, unified Pango-colored
 | `antigravity` | `agy usage --json` | Remaining % (5h & weekly) | Antigravity CLI (`agy`) logged in |
 | `claude` | Anthropic OAuth usage endpoint | Remaining % (5h & weekly) | `~/.claude/.credentials.json` |
 | `codex` | `chatgpt.com/backend-api/wham/usage` | Remaining % (5h & weekly) | `~/.codex/auth.json` |
-| `copilot` | `api.github.com/copilot_internal/user` | Premium quota % remaining | `COPILOT_GITHUB_TOKEN`, `GITHUB_TOKEN`, `~/.config/github-copilot/`, or `gh` |
-| `deepseek` | `api.deepseek.com/user/balance` | Account balance (USD) | `DEEPSEEK_API_KEY` |
+| `copilot` | `api.github.com/copilot_internal/user` | Premium quota % remaining | `COPILOT_GITHUB_TOKEN`, `~/.config/github-copilot/`, `gh`, or `GITHUB_TOKEN` |
+| `deepseek` | `api.deepseek.com/user/balance` | Account balance (USD or CNY) | `DEEPSEEK_API_KEY` |
 | `openrouter` | `openrouter.ai/api/v1/credits` | Remaining credits (USD) | `OPENROUTER_API_KEY` |
 | `moonshot` | `api.moonshot.ai/v1/users/me/balance` | Available balance | `MOONSHOT_API_KEY` |
 | `siliconflow` | `api.siliconflow.com/v1/user/info` | Total balance | `SILICONFLOW_API_KEY` |
@@ -38,13 +38,13 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.5.1
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.6.0
 waybar-aibar --init
 ```
 
 ### Option 3: Download release archive
 
-Download the `v0.5.1` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.5.1), extract it, and run `./install.sh`.
+Download the `v0.6.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.6.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 
@@ -62,6 +62,10 @@ waybar-aibar --list-providers               # List built-in provider IDs
 waybar-aibar --print-waybar-snippet         # Print JSONC + CSS matching your config.toml
 ```
 
+## Status Notes
+
+A provider that cannot be read shows `--`, with the reason in the tooltip and in `--check`: `missing_creds`, `auth_error`, `token_expired`, `rate_limited`, `network_error`, or `cli_missing`.
+
 ## Documentation
 
 - [Configuration reference](docs/configuration.md): all `config.toml` keys, thresholds, display modes, locales, and timezones.
@@ -73,7 +77,7 @@ waybar-aibar --print-waybar-snippet         # Print JSONC + CSS matching your co
 
 - Zero telemetry, zero analytics, and zero external state servers.
 - Credentials are read locally from environment variables, optional shell rc files (`scan_shell_rc = true`), or `~/.claude/.credentials.json`.
-- Tokens and API keys are never written to the cache file (`$XDG_RUNTIME_DIR/waybar-aibar-cache.json`, created with `0600` permissions); only numeric percentages, balances, and reset timestamps are stored.
+- Tokens and API keys are never written to the cache files (`$XDG_RUNTIME_DIR/waybar-aibar-cache*.json`, one per provider, created with `0600` permissions); they hold quota percentages, balances, reset timestamps, status notes, and provider details such as loaded Ollama model names.
 
 ## License & Notices
 

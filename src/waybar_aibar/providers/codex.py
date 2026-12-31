@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow
+from .base import ProviderResult, ProviderSection, QuotaWindow, status_note_for_exception
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
@@ -82,12 +82,16 @@ def parse_codex_payload(data: dict[str, Any]) -> ProviderResult:
 def fetch(cfg: dict[str, Any]) -> ProviderResult:
     auth_path = Path(str(cfg.get("auth_path", "~/.codex/auth.json"))).expanduser()
     timeout = int(cfg.get("timeout", 10))
+    missing = ProviderResult(id="codex", name="Codex", available=False, status_note="missing_creds")
     try:
         auth = json.loads(auth_path.read_text(encoding="utf-8"))
         tokens = auth.get("tokens") if isinstance(auth.get("tokens"), dict) else auth
         access_token = str(tokens.get("access_token") or "").strip()
-        if not access_token:
-            return ProviderResult(id="codex", name="Codex", available=False)
+    except Exception:
+        return missing
+    if not access_token:
+        return missing
+    try:
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
@@ -100,5 +104,5 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_codex_payload(data)
-    except Exception:
-        return ProviderResult(id="codex", name="Codex", available=False)
+    except Exception as exc:
+        return ProviderResult(id="codex", name="Codex", available=False, status_note=status_note_for_exception(exc))

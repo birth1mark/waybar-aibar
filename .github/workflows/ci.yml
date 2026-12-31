@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,3 +29,20 @@ jobs:
           XDG_CONFIG_HOME="$TMP_XDG" PYTHONPATH=src python3 -m waybar_aibar.cli --init
           PYTHONPATH=src python3 -m waybar_aibar.cli --list-providers
           PYTHONPATH=src python3 -m waybar_aibar.cli --print-waybar-snippet >/dev/null
+      - name: Build distributions
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Smoke test the wheel in a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          cd "$RUNNER_TEMP"
+          unset PYTHONPATH
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          "$RUNNER_TEMP/venv/bin/waybar-aibar" --version
+          "$RUNNER_TEMP/venv/bin/waybar-aibar" --init
+          "$RUNNER_TEMP/venv/bin/waybar-aibar" --list-providers
+          "$RUNNER_TEMP/venv/bin/waybar-aibar" --print-waybar-snippet >/dev/null
+          test -s "$XDG_CONFIG_HOME/waybar-aibar/config.toml"
+          test -s "$XDG_CONFIG_HOME/waybar/icons/claude.svg"

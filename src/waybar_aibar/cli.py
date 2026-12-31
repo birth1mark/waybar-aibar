@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import html
 import json
 import subprocess
 import sys
 import time
+import tomllib
 from datetime import datetime
 from typing import Any
 
 from . import __version__
 from .assets import default_waybar_icons_dir, init_user_setup
-from .cache import clear_cache, default_cache_path, get_or_fetch
+from .cache import cache_path_for_config, clear_cache, get_or_fetch, provider_cache_path
 from .config import default_config_path, load_config
 from .notify import process_notifications
 from .providers import PROVIDERS, fetch_provider, get_dashboard_url, list_providers
@@ -29,7 +31,7 @@ from .render import (
 )
 
 
-def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]:
+def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str], notify: bool = True) -> dict[str, Any]:
     tz = resolve_tz(str(cfg.get("timezone", "")))
     provider_cfgs = cfg.get("providers", {})
 
@@ -45,7 +47,8 @@ def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]
             ordered_results.append(res)
             results[pid] = res.to_dict()
 
-    process_notifications(ordered_results, cfg)
+    if notify:
+        process_notifications(ordered_results, cfg)
 
     return {
         "ts": time.time(),
@@ -55,18 +58,32 @@ def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str]) -> dict[str, Any]
 
 
 def _load_results(
-    cfg: dict[str, Any], pid: str | None = None
+    cfg: dict[str, Any], pid: str | None = None, config_path: str | None = None
 ) -> tuple[list[ProviderResult], list[ProviderResult], str]:
     enabled = [str(x) for x in cfg.get("enabled", [])]
-    target_ids = list(dict.fromkeys(enabled + ([pid] if pid and pid not in enabled else [])))
+    if pid and str(cfg.get("tooltip_scope", "all")) != "all":
+        target_ids = [pid]
+    else:
+        target_ids = list(dict.fromkeys(enabled + ([pid] if pid else [])))
     ttl = int(cfg.get("cache_ttl", 25))
+    base = cache_path_for_config(config_path)
 
-    cached = get_or_fetch(ttl, lambda: _fetch_enabled(cfg, target_ids))
-    raw_map = cached.get("providers", {})
+    def _cached(item_id: str) -> dict[str, Any]:
+        # One cache and lock per provider: a slow one only blocks its own consumers.
+        return get_or_fetch(
+            ttl,
+            lambda: _fetch_enabled(cfg, [item_id]),
+            cache_path=provider_cache_path(base, item_id),
+        )
 
-    if pid and pid not in raw_map:
-        cached = get_or_fetch(0, lambda: _fetch_enabled(cfg, target_ids))
-        raw_map = cached.get("providers", {})
+    known = [t for t in target_ids if t in PROVIDERS]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(known))) as pool:
+        entries = list(pool.map(_cached, known))
+
+    raw_map: dict[str, Any] = {}
+    for entry in entries:
+        raw_map.update(entry.get("providers", {}))
+    newest = max(entries, key=lambda e: float(e.get("ts", 0)), default={})
 
     def _to_res(item_id: str) -> ProviderResult:
         if item_id in raw_map:
@@ -74,8 +91,8 @@ def _load_results(
         return ProviderResult(id=item_id, name=item_id, available=False)
 
     primary = [_to_res(pid)] if pid else [_to_res(p) for p in enabled]
-    all_enabled = [_to_res(p) for p in enabled] if enabled else primary
-    return primary, all_enabled, str(cached.get("updated", "--:--"))
+    all_enabled = [_to_res(p) for p in enabled if p in target_ids] or primary
+    return primary, all_enabled, str(newest.get("updated", "--:--"))
 
 
 def build_waybar_snippet(cfg: dict[str, Any]) -> str:
@@ -125,6 +142,10 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
     for pid in enabled:
         css_lines.append(f'#custom-ai-{pid} {{\n  background-image: url("icons/{pid}.svg");\n}}\n')
 
+    for state, color in (("warn", "#d4a373"), ("crit", "#e06c75"), ("offline", "#71717a")):
+        state_selectors = ",\n".join(f"#custom-ai-{pid}.{state}" for pid in enabled)
+        css_lines.append(f"{state_selectors} {{\n  color: {color};\n}}\n")
+
     return (
         "// ~/.config/waybar/config.jsonc\n"
         + json.dumps(json_obj, indent=2)
@@ -136,7 +157,7 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
 def _refresh(cfg: dict[str, Any], sig_override: int | None) -> int:
     clear_cache()
     sig_num = sig_override if sig_override is not None else int(cfg.get("signal", 9))
-    subprocess.run(["pkill", f"-RTMIN+{sig_num}", "waybar"], check=False, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-x", f"-RTMIN+{sig_num}", "waybar"], check=False, stderr=subprocess.DEVNULL)
     return 0
 
 
@@ -174,13 +195,13 @@ def _run_check(cfg: dict[str, Any], config_arg: str | None) -> int:
     cfg_path = Path(config_arg).expanduser() if config_arg else default_config_path()
     cfg_state = "found" if cfg_path.is_file() else "using built-in defaults"
     print(f"Config:        {cfg_path} ({cfg_state})")
-    print(f"Cache:         {default_cache_path()} (ttl={cfg.get('cache_ttl', 25)}s)")
+    print(f"Cache:         {cache_path_for_config(config_arg)} (ttl={cfg.get('cache_ttl', 25)}s)")
     notif_on = bool(cfg.get("notifications", {}).get("enabled", False))
     print(f"Notifications: {'enabled' if notif_on else 'disabled'}")
 
     icons_dir = default_waybar_icons_dir()
     enabled = [str(x) for x in cfg.get("enabled", [])]
-    fetched = _fetch_enabled(cfg, enabled)
+    fetched = _fetch_enabled(cfg, enabled, notify=False)
     raw_map = fetched.get("providers", {})
     print("Providers:")
     for pid in enabled:
@@ -228,13 +249,29 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _report_config_error(args: argparse.Namespace, exc: Exception) -> int:
+    message = f"Config error: {exc}"
+    other_mode = (
+        args.check or args.refresh or args.open or args.list_providers or args.print_waybar_snippet
+    )
+    if args.format == "waybar" and not other_mode:
+        tooltip = f"<tt>{html.escape(message)}</tt>"
+        print(dumps_waybar({"text": "!", "tooltip": tooltip, "class": "crit"}))
+        return 0
+    print(message, file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.init:
         return _run_init(args)
 
-    cfg = load_config(args.config)
+    try:
+        cfg = load_config(args.config)
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
+        return _report_config_error(args, exc)
 
     if args.check:
         return _run_check(cfg, args.config)
@@ -254,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.open:
         return _open_dashboard(cfg, args.open)
 
-    primary, all_enabled, updated = _load_results(cfg, pid=args.provider)
+    primary, all_enabled, updated = _load_results(cfg, pid=args.provider, config_path=args.config)
     include_names = args.provider is None
 
     if args.format == "plain":

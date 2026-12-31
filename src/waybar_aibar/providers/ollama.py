@@ -6,7 +6,7 @@ import json
 import urllib.request
 from typing import Any
 
-from .base import ProviderResult
+from .base import ProviderResult, status_note_for_exception
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 GIB = 1024.0 ** 3
@@ -61,5 +61,5 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_ollama_payload(data)
-    except Exception:
-        return ProviderResult(id="ollama", name="Ollama", available=False)
+    except Exception as exc:
+        return ProviderResult(id="ollama", name="Ollama", available=False, status_note=status_note_for_exception(exc))

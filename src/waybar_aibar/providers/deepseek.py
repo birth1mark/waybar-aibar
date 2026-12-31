@@ -6,16 +6,32 @@ import json
 import urllib.request
 from typing import Any
 
-from .base import BalanceInfo, ProviderResult, resolve_api_key
+from .base import BalanceInfo, ProviderResult, resolve_api_key, status_note_for_exception
 
 BALANCE_URL = "https://api.deepseek.com/user/balance"
 
 
-def parse_deepseek_payload(data: dict[str, Any]) -> ProviderResult:
+def _pick_balance(infos: list[dict[str, Any]], currency: str) -> dict[str, Any]:
+    def _code(info: dict[str, Any]) -> str:
+        return str(info.get("currency", "USD")).upper()
+
+    wanted = currency.strip().upper()
+    if wanted:
+        for info in infos:
+            if _code(info) == wanted:
+                return info
+    funded = [i for i in infos if float(i.get("total_balance") or 0.0) > 0]
+    for info in funded:
+        if _code(info) == "USD":
+            return info
+    return funded[0] if funded else infos[0]
+
+
+def parse_deepseek_payload(data: dict[str, Any], currency: str = "") -> ProviderResult:
     infos = data.get("balance_infos") or []
     if not infos:
         return ProviderResult(id="deepseek", name="DeepSeek API", available=False)
-    info = infos[0]
+    info = _pick_balance(infos, currency)
     return ProviderResult(
         id="deepseek",
         name="DeepSeek API",
@@ -35,7 +51,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
     timeout = int(cfg.get("timeout", 10))
     key = resolve_api_key(env_var, scan_shell_rc=scan_rc)
     if not key:
-        return ProviderResult(id="deepseek", name="DeepSeek API", available=False)
+        return ProviderResult(id="deepseek", name="DeepSeek API", available=False, status_note="missing_creds")
     try:
         req = urllib.request.Request(
             BALANCE_URL,
@@ -43,6 +59,6 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return parse_deepseek_payload(data)
-    except Exception:
-        return ProviderResult(id="deepseek", name="DeepSeek API", available=False)
+        return parse_deepseek_payload(data, currency=str(cfg.get("currency") or ""))
+    except Exception as exc:
+        return ProviderResult(id="deepseek", name="DeepSeek API", available=False, status_note=status_note_for_exception(exc))

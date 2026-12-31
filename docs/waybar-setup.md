@@ -18,7 +18,7 @@ Add `"group/ai-quota"` to `"modules-right"` (or `"modules-left"`) in `~/.config/
 
 Paste the CSS rules from [`../waybar/style.snippet.css`](../waybar/style.snippet.css) into `~/.config/waybar/style.css` to wrap `group/ai-quota` in a subtle capsule and render `url("icons/<id>.svg")` relative to `~/.config/waybar/`.
 
-Because all `custom/ai-*` modules share the same `cache_ttl` (25 seconds by default) protected by `fcntl.flock`, Waybar spawns them in parallel on startup or click without duplicating API calls.
+Because all `custom/ai-*` modules share the same per-provider caches (`cache_ttl`, 25 seconds by default) protected by `fcntl.flock`, Waybar spawns them in parallel on startup or click without duplicating API calls.
 
 ### Optional Expandable Drawer
 
@@ -75,4 +75,4 @@ tooltip label {
 ## 4. Compositor Notes (Hyprland / Sway / Niri)
 
 - **Environment variables:** Waybar started by a display manager or compositor often lacks variables defined only in `.bashrc` or `.zshrc`. Keep `scan_shell_rc = true` enabled for `deepseek` and `openrouter`, or export your keys in `~/.config/environment.d/*.conf`.
-- **Click to refresh:** Clicking any module runs `waybar-aibar --refresh`, which deletes the cache file and sends `SIGRTMIN+9` to `waybar`. If you change `signal` in `config.toml`, update `"signal"` in `config.jsonc` to match.
+- **Click to refresh:** Clicking any module runs `waybar-aibar --refresh`, which deletes the cache files and sends `SIGRTMIN+9` to `waybar`. If you change `signal` in `config.toml`, update `"signal"` in `config.jsonc` to match.

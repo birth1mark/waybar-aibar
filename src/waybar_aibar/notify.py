@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
-import os
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .providers.base import ProviderResult
+from .cache import atomic_write_json, locked_file, read_private_json, runtime_path
+from .providers.base import ProviderResult, balance_thresholds, currency_symbol
 
 MESSAGES = {
     "en": {
@@ -25,10 +24,7 @@ MESSAGES = {
 
 
 def default_state_path() -> Path:
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime and os.path.isdir(runtime):
-        return Path(runtime) / "waybar-aibar-state.json"
-    return Path("/tmp") / f"waybar-aibar-{os.getuid()}-state.json"
+    return runtime_path("state.json")
 
 
 def _provider_severity(result: ProviderResult, cfg: dict[str, Any]) -> str:
@@ -37,13 +33,15 @@ def _provider_severity(result: ProviderResult, cfg: dict[str, Any]) -> str:
     thresholds = cfg.get("thresholds", {})
     warn_pct = float(thresholds.get("warn_pct", 20))
     crit_pct = float(thresholds.get("crit_pct", 10))
-    warn_usd = float(thresholds.get("warn_usd", 2.0))
-    crit_usd = float(thresholds.get("crit_usd", 0.5))
+    total = warn_bal = crit_bal = None
+    if result.balance is not None:
+        total = result.balance.total
+        warn_bal, crit_bal = balance_thresholds(result.balance.currency, thresholds)
 
     pcts = [w.remaining_pct for s in result.sections for w in s.windows]
-    if any(p < crit_pct for p in pcts) or (result.balance is not None and result.balance.total < crit_usd):
+    if any(p < crit_pct for p in pcts) or (crit_bal is not None and total < crit_bal):
         return "crit"
-    if any(p < warn_pct for p in pcts) or (result.balance is not None and result.balance.total < warn_usd):
+    if any(p < warn_pct for p in pcts) or (warn_bal is not None and total < warn_bal):
         return "warn"
     return "ok"
 
@@ -68,67 +66,71 @@ def process_notifications(
         return []
 
     target = state_path or default_state_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    prev_state: dict[str, dict[str, Any]] = {}
-    if target.is_file():
-        try:
-            prev_state = json.loads(target.read_text(encoding="utf-8"))
-        except Exception:
-            prev_state = {}
-
-    loc = MESSAGES.get(str(cfg.get("locale", "en")), MESSAGES["en"])
-    emit = sender or _default_sender
-    sent: list[tuple[str, str]] = []
-    next_state: dict[str, dict[str, Any]] = {}
-
-    for res in results:
-        sev = _provider_severity(res, cfg)
-        pcts = [w.remaining_pct for s in res.sections for w in s.windows]
-        min_pct = min(pcts) if pcts else None
-        prev = prev_state.get(res.id, {})
-        prev_sev = prev.get("severity")
-        prev_min = prev.get("min_pct")
-
-        if res.available:
-            val_label = (
-                f"${res.balance.total:.2f}"
-                if res.balance is not None
-                else (f"{min_pct}%" if min_pct is not None else "")
-            )
-            if sev == "crit" and prev_sev != "crit" and notif_cfg.get("on_crit", True) and val_label:
-                msg = loc["crit"].format(name=res.name, val=val_label)
-                emit("critical", "waybar-aibar", msg)
-                sent.append(("critical", msg))
-            elif (
-                sev == "warn"
-                and prev_sev not in ("warn", "crit")
-                and notif_cfg.get("on_warn", True)
-                and val_label
-            ):
-                msg = loc["warn"].format(name=res.name, val=val_label)
-                emit("normal", "waybar-aibar", msg)
-                sent.append(("normal", msg))
-
-            if (
-                notif_cfg.get("on_reset", True)
-                and prev_min is not None
-                and min_pct is not None
-                and prev_min <= 70
-                and min_pct >= 98
-            ):
-                msg = loc["reset"].format(name=res.name, pct=min_pct)
-                emit("low", "waybar-aibar", msg)
-                sent.append(("low", msg))
-
-        next_state[res.id] = {"severity": sev, "min_pct": min_pct}
-
+    pending: list[tuple[str, str]] = []
     try:
-        tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(next_state, f, ensure_ascii=False)
-        os.replace(tmp, target)
-    except Exception:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with locked_file(target.with_suffix(".lock")):
+            prev_state = read_private_json(target)
+            if not isinstance(prev_state, dict):
+                prev_state = {}
+            next_state = dict(prev_state)
+            for res in results:
+                # Keep the last known state through transient failures.
+                if not res.available:
+                    continue
+                pending.extend(_evaluate(res, cfg, prev_state, next_state))
+            atomic_write_json(target, next_state)
+    except OSError:
         pass
 
-    return sent
+    emit = sender or _default_sender
+    for urgency, msg in pending:
+        emit(urgency, "waybar-aibar", msg)
+    return pending
+
+
+def _evaluate(
+    res: ProviderResult,
+    cfg: dict[str, Any],
+    prev_state: dict[str, Any],
+    next_state: dict[str, Any],
+) -> list[tuple[str, str]]:
+    notif_cfg = cfg.get("notifications", {})
+    loc = MESSAGES.get(str(cfg.get("locale", "en")), MESSAGES["en"])
+    sev = _provider_severity(res, cfg)
+    windows = {
+        f"{section.title}::{win.label}": win.remaining_pct
+        for section in res.sections
+        for win in section.windows
+    }
+    min_pct = min(windows.values()) if windows else None
+    prev = prev_state.get(res.id) or {}
+    prev_sev = prev.get("severity")
+    prev_windows = prev.get("windows") or {}
+    out: list[tuple[str, str]] = []
+
+    val_label = (
+        f"{currency_symbol(res.balance.currency)}{res.balance.total:.2f}"
+        if res.balance is not None
+        else (f"{min_pct}%" if min_pct is not None else "")
+    )
+    if sev == "crit" and prev_sev != "crit" and notif_cfg.get("on_crit", True) and val_label:
+        out.append(("critical", loc["crit"].format(name=res.name, val=val_label)))
+    elif (
+        sev == "warn"
+        and prev_sev not in ("warn", "crit")
+        and notif_cfg.get("on_warn", True)
+        and val_label
+    ):
+        out.append(("normal", loc["warn"].format(name=res.name, val=val_label)))
+
+    refreshed = [
+        pct
+        for key, pct in windows.items()
+        if pct >= 98 and prev_windows.get(key) is not None and prev_windows[key] <= 70
+    ]
+    if refreshed and notif_cfg.get("on_reset", True):
+        out.append(("low", loc["reset"].format(name=res.name, pct=min(refreshed))))
+
+    next_state[res.id] = {"severity": sev, "min_pct": min_pct, "windows": windows}
+    return out

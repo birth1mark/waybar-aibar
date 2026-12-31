@@ -6,7 +6,7 @@ import json
 import urllib.request
 from typing import Any
 
-from .base import BalanceInfo, ProviderResult, resolve_api_key
+from .base import BalanceInfo, ProviderResult, resolve_api_key, status_note_for_exception
 
 CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 
@@ -37,7 +37,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
     timeout = int(cfg.get("timeout", 10))
     key = resolve_api_key(env_var, scan_shell_rc=scan_rc)
     if not key:
-        return ProviderResult(id="openrouter", name="OpenRouter", available=False)
+        return ProviderResult(id="openrouter", name="OpenRouter", available=False, status_note="missing_creds")
     try:
         req = urllib.request.Request(
             CREDITS_URL,
@@ -46,5 +46,5 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_openrouter_payload(data)
-    except Exception:
-        return ProviderResult(id="openrouter", name="OpenRouter", available=False)
+    except Exception as exc:
+        return ProviderResult(id="openrouter", name="OpenRouter", available=False, status_note=status_note_for_exception(exc))

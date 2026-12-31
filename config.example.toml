@@ -15,8 +15,10 @@ rich_tooltip = true        # Pango colored progress bars and headings inside too
 [thresholds]
 warn_pct = 20              # Warning when remaining % falls below this (or used % >= 100 - warn_pct)
 crit_pct = 10              # Critical when remaining % falls below this
-warn_usd = 2.00            # Warning when API balance falls below this amount
+warn_usd = 2.00            # Warning when a USD balance falls below this amount
 crit_usd = 0.50            # Critical when API balance falls below this amount
+# warn_cny = 15.00         # Optional: warning level for CNY balances
+# crit_cny = 4.00          # Optional: critical level for CNY balances
 
 [notifications]
 enabled = false            # Send desktop notifications via notify-send on state transitions
@@ -37,6 +39,7 @@ timeout = 10
 [providers.deepseek]
 env_var = "DEEPSEEK_API_KEY"
 scan_shell_rc = true
+currency = ""              # "" = automatic (funded balance, USD first) | "USD" | "CNY"
 timeout = 10
 
 [providers.openrouter]
@@ -57,14 +60,14 @@ timeout = 10
 env_var = "MOONSHOT_API_KEY"
 scan_shell_rc = true
 base_url = "https://api.moonshot.ai"
-currency = "USD"
+currency = ""              # "" = CNY if base_url contains ".cn", otherwise USD
 timeout = 10
 
 [providers.siliconflow]
 env_var = "SILICONFLOW_API_KEY"
 scan_shell_rc = true
 base_url = "https://api.siliconflow.com"
-currency = "USD"
+currency = ""              # "" = CNY if base_url contains ".cn", otherwise USD
 timeout = 10
 
 [providers.openai_costs]

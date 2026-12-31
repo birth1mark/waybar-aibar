@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import os
 import re
+import urllib.error
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,13 +120,27 @@ class ProviderResult:
         )
 
 
+def _clean_rc_value(raw: str) -> str:
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    elif value[:1] in ('"', "'") or value[-1:] in ('"', "'"):
+        return ""
+    if value.startswith(("$", "`")):
+        return ""
+    return value
+
+
 def resolve_api_key(env_var: str, scan_shell_rc: bool = True) -> str:
     value = os.environ.get(env_var, "").strip()
     if value:
         return value
     if not scan_shell_rc:
         return ""
-    pattern = re.compile(rf"(?:export\s+)?{re.escape(env_var)}\s*=\s*[\"']?([^\"'\s#]+)")
+    pattern = re.compile(
+        rf"^[ \t]*(?:export[ \t]+)?{re.escape(env_var)}[ \t]*=[ \t]*([^#\r\n]*)",
+        re.MULTILINE,
+    )
     for rc_name in (".bashrc", ".zshrc", ".profile"):
         rc_path = Path.home() / rc_name
         if not rc_path.is_file():
@@ -133,7 +149,44 @@ def resolve_api_key(env_var: str, scan_shell_rc: bool = True) -> str:
             content = rc_path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        match = pattern.search(content)
-        if match:
-            return match.group(1).strip()
+        valid = [v for v in (_clean_rc_value(m) for m in pattern.findall(content)) if v]
+        if valid:
+            return valid[-1]
     return ""
+
+
+def status_note_for_http(code: int) -> str | None:
+    if code in (401, 403):
+        return "auth_error"
+    if code == 429:
+        return "rate_limited"
+    return None
+
+
+def status_note_for_exception(exc: BaseException) -> str | None:
+    # HTTPError is a subclass of URLError/OSError, so it must be tested first.
+    if isinstance(exc, urllib.error.HTTPError):
+        return status_note_for_http(exc.code)
+    if isinstance(exc, (OSError, http.client.HTTPException)):
+        return "network_error"
+    return None
+
+
+def currency_symbol(currency: str) -> str:
+    code = currency.upper()
+    symbols = {"USD": "$", "CNY": "¥", "RMB": "¥", "JPY": "¥", "EUR": "€", "GBP": "£"}
+    return symbols.get(code, f"{code} ")
+
+
+def balance_thresholds(currency: str, thresholds: dict) -> tuple[float | None, float | None]:
+    """Return (warn, crit) for a balance currency; None disables that level."""
+    code = currency.upper()
+    if code == "USD":
+        return float(thresholds.get("warn_usd", 2.0)), float(thresholds.get("crit_usd", 0.5))
+    if code in ("CNY", "RMB"):
+        warn, crit = thresholds.get("warn_cny"), thresholds.get("crit_cny")
+        return (
+            float(warn) if warn is not None else None,
+            float(crit) if crit is not None else None,
+        )
+    return None, None

@@ -8,7 +8,7 @@ mkdir -p "${BIN_DIR}"
 
 cat > "${BIN_DIR}/waybar-aibar" <<EOF
 #!/usr/bin/env bash
-PYTHONPATH="${REPO_DIR}/src\${PYTHONPATH:+:\${PYTHONPATH}}" exec python3 -m waybar_aibar.cli "\$@"
+PYTHONPATH="${REPO_DIR}/src\${PYTHONPATH:+:\${PYTHONPATH}}" exec python3 -P -m waybar_aibar.cli "\$@"
 EOF
 chmod +x "${BIN_DIR}/waybar-aibar"
 

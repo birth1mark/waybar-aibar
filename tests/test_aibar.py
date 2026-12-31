@@ -12,20 +12,33 @@ import tomllib
 import unittest
 import urllib.error
 import xml.etree.ElementTree as ET
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from waybar_aibar.assets import init_user_setup, iter_icon_files
-from waybar_aibar.cache import clear_cache, get_or_fetch
-from waybar_aibar.cli import build_waybar_snippet, main
+from waybar_aibar.cache import (
+    cache_path_for_config,
+    clear_cache,
+    default_cache_path,
+    get_or_fetch,
+    locked_file,
+)
+from waybar_aibar.cli import _load_results, build_waybar_snippet, main
 from waybar_aibar.config import DEFAULT_CONFIG, load_config
 from waybar_aibar.notify import process_notifications
-from waybar_aibar.providers import PROVIDERS, get_dashboard_url
+from waybar_aibar.providers import PROVIDERS, fetch_provider, get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
-from waybar_aibar.providers.base import BalanceInfo, ProviderResult, ProviderSection, QuotaWindow
+from waybar_aibar.providers.base import (
+    BalanceInfo,
+    ProviderResult,
+    ProviderSection,
+    QuotaWindow,
+    resolve_api_key,
+)
 from waybar_aibar.providers import claude as claude_provider
+from waybar_aibar.providers import copilot as copilot_provider
 from waybar_aibar.providers.claude import parse_claude_payload
 from waybar_aibar.providers.codex import parse_codex_payload
 from waybar_aibar.providers.copilot import parse_copilot_payload
@@ -476,6 +489,238 @@ class CacheConfigAndCliTests(unittest.TestCase):
         self.assertIn("ok (50%)", out)
         self.assertIn("offline (--)", out)
         self.assertNotIn("sk-", out)
+
+
+class _Isolated(unittest.TestCase):
+    """Temporary HOME and runtime dir with an empty environment."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {"HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.test", code, "err", {}, None)
+
+
+def _quota(pid: str = "claude", **pcts: int) -> ProviderResult:
+    windows = [QuotaWindow(label=k, remaining_pct=v) for k, v in pcts.items()]
+    return ProviderResult(id=pid, name=pid, available=True, sections=[ProviderSection(title=pid, windows=windows)])
+
+
+class ApiKeyTests(_Isolated):
+    def _resolve(self, content: str) -> str:
+        (self.tmp / ".bashrc").write_text(content, encoding="utf-8")
+        return resolve_api_key("API_KEY")
+
+    def test_comments_suffixes_and_last_occurrence(self) -> None:
+        content = (
+            "# export API_KEY=commented\n"
+            "export OTHER_API_KEY=suffix\n"
+            "export API_KEY=first\n"
+            '  API_KEY="second" # note\n'
+        )
+        self.assertEqual(self._resolve(content), "second")
+
+    def test_rejects_expansions_and_empty_values(self) -> None:
+        content = "export API_KEY='good'\nAPI_KEY=$(pass show x)\nAPI_KEY=\"$OTHER\"\nAPI_KEY=`cmd`\nAPI_KEY=\n"
+        self.assertEqual(self._resolve(content), "good")
+        self.assertEqual(self._resolve("API_KEY=$(pass show x)\n"), "")
+
+
+class CopilotTests(_Isolated):
+    def _write_apps(self, data: dict) -> None:
+        cfg_dir = self.tmp / ".config" / "github-copilot"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "apps.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_lookup_order_and_host_filter(self) -> None:
+        os.environ["GITHUB_TOKEN"] = "generic"
+        check = "waybar_aibar.providers.copilot.subprocess.check_output"
+        self._write_apps({"ghe.example.test": {"oauth_token": "enterprise"}, "github.com.example.test": {"oauth_token": "fake"}})
+        with mock.patch(check, side_effect=FileNotFoundError):
+            self.assertEqual(copilot_provider._resolve_copilot_token({}), "generic")
+        with mock.patch(check, return_value="from-gh\n") as gh:
+            self.assertEqual(copilot_provider._resolve_copilot_token({}), "from-gh")
+            self.assertEqual(gh.call_args.args[0], ["gh", "auth", "token", "--hostname", "github.com"])
+            self.assertNotIn("GITHUB_TOKEN", gh.call_args.kwargs["env"])
+            self._write_apps({"github.com:Iv1.abc": {"oauth_token": "editor"}})
+            self.assertEqual(copilot_provider._resolve_copilot_token({}), "editor")
+            os.environ["COPILOT_GITHUB_TOKEN"] = "explicit"
+            self.assertEqual(copilot_provider._resolve_copilot_token({}), "explicit")
+
+    def test_quota_reset_date_fallback(self) -> None:
+        res = copilot_provider.parse_copilot_payload(
+            {
+                "quota_reset_date": "2027-01-01",
+                "quota_snapshots": {
+                    "premium_interactions": {"percent_remaining": 50},
+                    "chat": {"percent_remaining": 40},
+                    "completions": {"percent_remaining": 30},
+                },
+            }
+        )
+        self.assertEqual([w.reset_at for w in res.sections[0].windows], ["2027-01-01"] * 3)
+
+
+class StatusNoteTests(_Isolated):
+    def test_missing_credentials(self) -> None:
+        with mock.patch("waybar_aibar.providers.copilot.subprocess.check_output", side_effect=FileNotFoundError):
+            for pid in ("codex", "copilot", "deepseek", "openrouter", "moonshot", "siliconflow", "openai_costs"):
+                cfg = {**DEFAULT_CONFIG["providers"][pid], "auth_path": str(self.tmp / "none.json")}
+                self.assertEqual(fetch_provider(pid, cfg).status_note, "missing_creds", pid)
+
+    def test_http_and_network_errors(self) -> None:
+        for name in ("DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "MOONSHOT_API_KEY", "SILICONFLOW_API_KEY", "OPENAI_ADMIN_KEY", "COPILOT_GITHUB_TOKEN"):
+            os.environ[name] = "dummy"
+        auth = self.tmp / "auth.json"
+        auth.write_text(json.dumps({"tokens": {"access_token": "dummy"}}), encoding="utf-8")
+        cases = [(_http_error(401), "auth_error"), (_http_error(403), "auth_error"), (_http_error(429), "rate_limited"), (_http_error(500), None), (urllib.error.URLError("down"), "network_error")]
+        for exc, note in cases:
+            with mock.patch("urllib.request.urlopen", side_effect=exc):
+                for pid in ("codex", "copilot", "deepseek", "openrouter", "moonshot", "siliconflow", "openai_costs", "ollama"):
+                    cfg = {**DEFAULT_CONFIG["providers"][pid], "auth_path": str(auth)}
+                    self.assertEqual(fetch_provider(pid, cfg).status_note, note, (pid, exc))
+
+    def test_antigravity_cli_missing(self) -> None:
+        res = fetch_provider("antigravity", {"binary": str(self.tmp / "no-agy")})
+        self.assertEqual(res.status_note, "cli_missing")
+
+    def test_labels(self) -> None:
+        for note, text in (("auth_error", "erro de autenticação"), ("network_error", "erro de rede"), ("cli_missing", "CLI não encontrado")):
+            res = ProviderResult(id="codex", name="Codex", available=False, status_note=note)
+            self.assertIn(text, render_waybar_payload([res], {**DEFAULT_CONFIG, "locale": "pt"}, "12:00")["tooltip"])
+
+    def test_claude_refresh_cooldown(self) -> None:
+        with mock.patch("waybar_aibar.providers.claude._run_claude_cli", return_value=True) as run:
+            self.assertTrue(claude_provider._refresh_via_cli("claude", 1))
+            self.assertTrue(claude_provider._refresh_via_cli("claude", 1))
+        run.assert_called_once()
+
+
+class CurrencyTests(_Isolated):
+    def _balance(self, total: float, currency: str) -> ProviderResult:
+        return ProviderResult(id="deepseek", name="DeepSeek", available=True, balance=BalanceInfo(total=total, currency=currency))
+
+    def test_symbols_and_thresholds(self) -> None:
+        for currency, text in (("CNY", "¥0.25"), ("EUR", "€0.25"), ("GBP", "£0.25"), ("CHF", "CHF 0.25")):
+            out = render_waybar_payload([self._balance(0.25, currency)], DEFAULT_CONFIG, "12:00")
+            self.assertEqual((out["text"], out["class"]), (text, "ok"))
+        cfg = {**DEFAULT_CONFIG, "thresholds": {**DEFAULT_CONFIG["thresholds"], "warn_cny": 15, "crit_cny": 4}}
+        self.assertEqual(render_waybar_payload([self._balance(10, "CNY")], cfg, "12:00")["class"], "warn")
+        self.assertEqual(render_waybar_payload([self._balance(1, "CNY")], cfg, "12:00")["class"], "crit")
+
+    def test_deepseek_balance_selection(self) -> None:
+        data = {"balance_infos": [{"currency": "CNY", "total_balance": "50"}, {"currency": "USD", "total_balance": "0"}]}
+        self.assertEqual(parse_deepseek_payload(data).balance.currency, "CNY")
+        self.assertEqual(parse_deepseek_payload(data, currency="usd").balance.currency, "USD")
+        data["balance_infos"][1]["total_balance"] = "3"
+        self.assertEqual(parse_deepseek_payload(data).balance.currency, "USD")
+
+    def test_cn_endpoint_defaults_to_cny(self) -> None:
+        os.environ["MOONSHOT_API_KEY"] = os.environ["SILICONFLOW_API_KEY"] = "dummy"
+        body = json.dumps({"data": {"available_balance": 1, "totalBalance": "1"}}).encode()
+        for pid in ("moonshot", "siliconflow"):
+            for tld, expected in (("cn", "CNY"), ("com", "USD")):
+                cfg = {**load_config(self.tmp / "none.toml")["providers"][pid], "base_url": f"https://api.example.{tld}"}
+                with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(body)):
+                    self.assertEqual(fetch_provider(pid, cfg).balance.currency, expected)
+
+
+class NotificationStateTests(_Isolated):
+    CFG = {**DEFAULT_CONFIG, "notifications": {"enabled": True}}
+
+    def _run(self, *results: ProviderResult) -> list[tuple[str, str]]:
+        return process_notifications(list(results), self.CFG, state_path=self.tmp / "state.json", sender=lambda *a: None)
+
+    def test_state_survives_offline_and_absent_providers(self) -> None:
+        self.assertEqual(len(self._run(_quota(**{"5h": 5}))), 1)
+        self.assertEqual(self._run(ProviderResult(id="claude", name="claude", available=False)), [])
+        self.assertEqual(self._run(_quota("codex", weekly=90)), [])
+        self.assertEqual(self._run(_quota(**{"5h": 5})), [])
+
+    def test_reset_is_detected_per_window(self) -> None:
+        self._run(_quota(**{"5h": 40, "weekly": 50}))
+        sent = self._run(_quota(**{"5h": 100, "weekly": 50}))
+        self.assertEqual(sent, [("low", "claude quota refreshed to 100%")])
+
+    def test_check_does_not_notify(self) -> None:
+        with mock.patch("waybar_aibar.cli.process_notifications") as notify, mock.patch(
+            "waybar_aibar.cli.fetch_provider", side_effect=lambda pid, cfg: _quota(pid, weekly=5)
+        ), redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--check"]), 0)
+        notify.assert_not_called()
+
+
+class CliAndCacheTests(_Isolated):
+    def test_refresh_uses_exact_pkill_and_clears_variants(self) -> None:
+        stale = [default_cache_path().with_name(n) for n in ("waybar-aibar-cache.claude.json", "waybar-aibar-cache-abcd1234.claude.json")]
+        for path in stale:
+            path.write_text("{}", encoding="utf-8")
+        with mock.patch("waybar_aibar.cli.subprocess.run") as run:
+            self.assertEqual(main(["--refresh", "--signal", "9"]), 0)
+        self.assertEqual(run.call_args.args[0], ["pkill", "-x", "-RTMIN+9", "waybar"])
+        self.assertFalse(any(p.exists() for p in stale))
+
+    def test_snippet_state_classes(self) -> None:
+        snippet = build_waybar_snippet(DEFAULT_CONFIG)
+        for state in ("warn", "crit", "offline"):
+            self.assertIn(f"#custom-ai-claude.{state}", snippet)
+
+    def test_invalid_config(self) -> None:
+        bad = self.tmp / "<bad>.toml"
+        bad.write_text("enabled = [", encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["--config", str(bad)]), 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual((payload["text"], payload["class"]), ("!", "crit"))
+        ET.fromstring(payload["tooltip"])
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(main(["--config", str(bad), "--format", "plain"]), 1)
+        self.assertIn("Config error", err.getvalue())
+
+    def test_cache_path_per_config(self) -> None:
+        self.assertEqual(cache_path_for_config(None), default_cache_path())
+        self.assertEqual(cache_path_for_config(""), default_cache_path())
+        first = cache_path_for_config(self.tmp / "a.toml")
+        self.assertRegex(first.name, r"^waybar-aibar-cache-[0-9a-f]{8}\.json$")
+        self.assertNotEqual(first, cache_path_for_config(self.tmp / "b.toml"))
+
+    def test_lock_refuses_symlink(self) -> None:
+        victim = self.tmp / "victim"
+        victim.write_text("keep", encoding="utf-8")
+        link = self.tmp / "cache.lock"
+        link.symlink_to(victim)
+        with self.assertRaises(OSError):
+            with locked_file(link):
+                pass
+        data = get_or_fetch(30, lambda: {"ts": 1.0}, cache_path=self.tmp / "cache.json")
+        self.assertEqual(data, {"ts": 1.0})
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def test_failures_use_short_ttl(self) -> None:
+        for extra in ({"providers": {"a": {"available": False}}}, {"ttl_override": 5}):
+            path = self.tmp / "cache.json"
+            path.unlink(missing_ok=True)
+            fetcher = mock.Mock(side_effect=lambda: {"ts": time.time() - 10, **extra})
+            get_or_fetch(60, fetcher, cache_path=path)
+            get_or_fetch(60, fetcher, cache_path=path)
+            self.assertEqual(fetcher.call_count, 2)
+
+    def test_slow_provider_does_not_hold_other_locks(self) -> None:
+        cfg = {**DEFAULT_CONFIG, "enabled": ["claude", "deepseek"], "tooltip_scope": "provider"}
+        base = default_cache_path()
+        with locked_file(base.with_name(f"{base.stem}.claude.lock")), mock.patch(
+            "waybar_aibar.cli.fetch_provider", side_effect=lambda pid, c: _quota(pid, weekly=50)
+        ):
+            primary, _, _ = _load_results(cfg, pid="deepseek")
+        self.assertTrue(primary[0].available)
 
 
 if __name__ == "__main__":

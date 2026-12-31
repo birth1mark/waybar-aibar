@@ -8,7 +8,7 @@ from datetime import datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .providers.base import ProviderResult, QuotaWindow
+from .providers.base import ProviderResult, QuotaWindow, balance_thresholds, currency_symbol
 
 LABELS = {
     "en": {
@@ -23,6 +23,9 @@ LABELS = {
         "token_expired": "token expired (run claude)",
         "missing_creds": "not logged in",
         "rate_limited": "rate limited",
+        "auth_error": "auth failed",
+        "network_error": "network error",
+        "cli_missing": "CLI not found",
         "updated": "Updated",
         "hint": "L-click: refresh · R-click: dashboard",
     },
@@ -38,6 +41,9 @@ LABELS = {
         "token_expired": "token expirado (executa claude)",
         "missing_creds": "sem sessão",
         "rate_limited": "limite de pedidos",
+        "auth_error": "erro de autenticação",
+        "network_error": "erro de rede",
+        "cli_missing": "CLI não encontrado",
         "updated": "Atualizado",
         "hint": "Clique: atualizar · Direito: painel",
     },
@@ -116,7 +122,7 @@ def _short_value(result: ProviderResult, cfg: dict[str, Any]) -> str:
     if result.short_override is not None:
         return result.short_override
     if result.balance is not None:
-        return f"${result.balance.total:.2f}"
+        return f"{currency_symbol(result.balance.currency)}{result.balance.total:.2f}"
     bar_metric = str(cfg.get("bar_metric", "lowest"))
     display_mode = str(cfg.get("display_mode", "remaining"))
     picked = _pick_window(result, bar_metric)
@@ -136,15 +142,13 @@ def _pct_color(remaining_pct: int, cfg: dict[str, Any]) -> str:
     return PALETTE["ok"]
 
 
-def _usd_color(total: float, cfg: dict[str, Any]) -> str:
-    thresholds = cfg.get("thresholds", {})
-    warn_usd = float(thresholds.get("warn_usd", 2.0))
-    crit_usd = float(thresholds.get("crit_usd", 0.5))
-    if total < crit_usd:
-        return PALETTE["crit"]
-    if total < warn_usd:
-        return PALETTE["warn"]
-    return PALETTE["ok"]
+def _balance_level(total: float, currency: str, cfg: dict[str, Any]) -> str:
+    warn, crit = balance_thresholds(currency, cfg.get("thresholds", {}))
+    if crit is not None and total < crit:
+        return "crit"
+    if warn is not None and total < warn:
+        return "warn"
+    return "ok"
 
 
 def _severity(results: list[ProviderResult], cfg: dict[str, Any]) -> str:
@@ -153,8 +157,6 @@ def _severity(results: list[ProviderResult], cfg: dict[str, Any]) -> str:
     thresholds = cfg.get("thresholds", {})
     warn_pct = float(thresholds.get("warn_pct", 20))
     crit_pct = float(thresholds.get("crit_pct", 10))
-    warn_usd = float(thresholds.get("warn_usd", 2.0))
-    crit_usd = float(thresholds.get("crit_usd", 0.5))
 
     rem_pcts = [
         w.remaining_pct
@@ -163,15 +165,15 @@ def _severity(results: list[ProviderResult], cfg: dict[str, Any]) -> str:
         for s in r.sections
         for w in s.windows
     ]
-    balances = [
-        r.balance.total
+    balance_levels = [
+        _balance_level(r.balance.total, r.balance.currency, cfg)
         for r in results
         if r.available and r.balance is not None
     ]
 
-    if any(p < crit_pct for p in rem_pcts) or any(b < crit_usd for b in balances):
+    if any(p < crit_pct for p in rem_pcts) or "crit" in balance_levels:
         return "crit"
-    if any(p < warn_pct for p in rem_pcts) or any(b < warn_usd for b in balances):
+    if any(p < warn_pct for p in rem_pcts) or "warn" in balance_levels:
         return "warn"
     return "ok"
 
@@ -215,7 +217,7 @@ def _format_provider_lines(
         if not result.available:
             note_txt = loc.get(result.status_note, result.status_note) if result.status_note else loc["unavailable"]
             msg = html.escape(f"  {note_txt}")
-            col = PALETTE["warn"] if result.status_note == "token_expired" else PALETTE["dim"]
+            col = PALETTE["warn"] if result.status_note in ("token_expired", "auth_error") else PALETTE["dim"]
             lines.append(f'<span foreground="{col}">{msg}</span>' if rich else msg)
             return lines
         if result.balance is not None:
@@ -223,7 +225,7 @@ def _format_provider_lines(
             val_txt = html.escape(f"{bal.total:.2f} {bal.currency}")
             lbl_txt = html.escape(f"  {loc['balance']:<8} ")
             if rich:
-                col = _usd_color(bal.total, cfg)
+                col = PALETTE[_balance_level(bal.total, bal.currency, cfg)]
                 lines.append(
                     f'<span foreground="{PALETTE["muted"]}">{lbl_txt}</span>'
                     f'<b><span foreground="{col}">{val_txt}</span></b>'

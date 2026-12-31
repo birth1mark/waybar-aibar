@@ -7,7 +7,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow, resolve_api_key
+from .base import ProviderResult, ProviderSection, QuotaWindow, resolve_api_key, status_note_for_exception
 
 COSTS_URL = "https://api.openai.com/v1/organization/costs"
 
@@ -64,7 +64,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
     timeout = int(cfg.get("timeout", 10))
     key = resolve_api_key(env_var, scan_shell_rc=scan_rc)
     if not key:
-        return ProviderResult(id="openai_costs", name="OpenAI Costs", available=False)
+        return ProviderResult(id="openai_costs", name="OpenAI Costs", available=False, status_note="missing_creds")
     try:
         now = datetime.now(timezone.utc)
         month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
@@ -76,5 +76,5 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_openai_costs_payload(data, monthly_budget_usd=budget)
-    except Exception:
-        return ProviderResult(id="openai_costs", name="OpenAI Costs", available=False)
+    except Exception as exc:
+        return ProviderResult(id="openai_costs", name="OpenAI Costs", available=False, status_note=status_note_for_exception(exc))

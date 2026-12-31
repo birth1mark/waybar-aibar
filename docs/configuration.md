@@ -16,16 +16,24 @@ If no file exists, built-in defaults are used. See [`../config.example.toml`](..
 | `display_mode` | `str` | `"remaining"` | `"remaining"` shows available quota %; `"used"` shows consumed quota %. |
 | `bar_metric` | `str` | `"lowest"` | Which window shows on the bar: `"lowest"` (most constrained), `"primary"`, `"5h"`, or `"weekly"`. |
 | `timezone` | `str` | `""` | IANA timezone name (for example `"Europe/Lisbon"` or `"UTC"`). Empty uses the local system timezone. |
-| `cache_ttl` | `int` | `25` | Shared cache lifetime in seconds. Prevents parallel Waybar modules from duplicating network requests. |
+| `cache_ttl` | `int` | `25` | Shared cache lifetime in seconds. Prevents parallel Waybar modules from duplicating network requests. Failed results are kept for at most 5 seconds. Each provider has its own cache and lock, and each `--config` path has its own set of files. |
 | `bar_width` | `int` | `10` | Number of Unicode blocks (`█` / `░`) in tooltip progress bars. |
 | `locale` | `str` | `"en"` | Tooltip labels language (`"en"` or `"pt"`). |
 | `signal` | `int` | `9` | Real-time signal offset (`RTMIN+<signal>`) sent to `waybar` when running `waybar-aibar --refresh`. |
 | `tooltip_scope` | `str` | `"all"` | `"all"` shows all enabled providers on hover over any icon; `"provider"` shows only the hovered provider. |
 | `rich_tooltip` | `bool` | `true` | Render Pango colored progress bars and headings inside `<tt>...</tt>`. |
 
+## Shell rc Scanning
+
+With `scan_shell_rc = true`, the last valid `VAR=value` or `export VAR=value` line of the first matching file wins. Commented lines are ignored, and values starting with `$` or a backtick are rejected because no shell expansion is performed.
+
+## Config Errors
+
+An unreadable or invalid `config.toml` produces `{"text": "!", "class": "crit"}` with the error in the tooltip in Waybar mode; other modes print the error to stderr and exit with code 1.
+
 ## `[thresholds]`
 
-Alerts are always evaluated against remaining quota percentage and remaining USD balance regardless of `display_mode`.
+Alerts are always evaluated against remaining quota percentage and remaining balance regardless of `display_mode`.
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -34,18 +42,23 @@ Alerts are always evaluated against remaining quota percentage and remaining USD
 | `warn_usd` | `float` | `2.00` | Emit `"class": "warn"` when any enabled balance drops below this USD amount. |
 | `crit_usd` | `float` | `0.50` | Emit `"class": "crit"` when any enabled balance drops below this USD amount. |
 
+| `warn_cny` | `float` | unset | Optional warning level for CNY balances. |
+| `crit_cny` | `float` | unset | Optional critical level for CNY balances. |
+
+The `*_usd` thresholds apply to USD balances only. CNY balances use the `*_cny` keys when set; other currencies raise no balance alert.
+
 When every provider in the rendered payload fails or has no local credentials, `waybar-aibar` emits `"class": "offline"`.
 
 ## `[notifications]`
 
-Sends desktop notifications via `notify-send` only on state transitions (stored in `$XDG_RUNTIME_DIR/waybar-aibar-state.json` with `0600` permissions).
+Sends desktop notifications via `notify-send` only on state transitions (stored in `$XDG_RUNTIME_DIR/waybar-aibar-state.json` with `0600` permissions). A provider that is temporarily unavailable keeps its previous state, and `--check` never sends notifications.
 
 | Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enabled` | `bool` | `false` | Master switch for desktop notifications. |
 | `on_warn` | `bool` | `true` | Notify once when a provider crosses into `warn`. |
 | `on_crit` | `bool` | `true` | Notify once when a provider crosses into `crit`. |
-| `on_reset` | `bool` | `true` | Notify when a depleted window refreshes back to `>= 98%`. |
+| `on_reset` | `bool` | `true` | Notify when any window goes from `<= 70%` back to `>= 98%`. |
 
 ## `[providers.<id>]`
 
@@ -64,7 +77,7 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | :--- | :--- | :--- |
 | `credentials_path` | `"~/.claude/.credentials.json"` | Path to Claude Code OAuth credentials JSON. |
 | `binary` | `"claude"` | Executable name or path for the Claude Code CLI (used when `auto_refresh_cli = true`). |
-| `auto_refresh_cli` | `false` | Opt-in: run a minimal `claude` CLI prompt to refresh expired OAuth tokens instead of touching single-use refresh tokens directly. |
+| `auto_refresh_cli` | `false` | Opt-in: run a minimal `claude` CLI prompt to refresh expired OAuth tokens instead of touching single-use refresh tokens directly. Only one refresh runs at a time, with a 15 second cooldown. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 
 ### `[providers.deepseek]`
@@ -72,6 +85,7 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | Key | Default | Description |
 | :--- | :--- | :--- |
 | `env_var` | `"DEEPSEEK_API_KEY"` | Environment variable holding the API key. |
+| `currency` | `""` | `"USD"` or `"CNY"`. Empty picks a balance above zero (USD first), else the first one returned. |
 | `scan_shell_rc` | `true` | Fallback scan of `~/.bashrc`, `~/.zshrc`, and `~/.profile` when Waybar starts outside a login shell. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 
@@ -94,7 +108,7 @@ Every provider table also accepts an optional `dashboard_url` string to override
 
 | Key | Default | Description |
 | :--- | :--- | :--- |
-| `env_var` | `"COPILOT_GITHUB_TOKEN"` | Primary environment variable (falls back to `GITHUB_TOKEN`, `~/.config/github-copilot/`, or `gh auth token`). |
+| `env_var` | `"COPILOT_GITHUB_TOKEN"` | Primary environment variable. Falls back to `~/.config/github-copilot/` (`github.com` entries only), then `gh auth token`, then `GITHUB_TOKEN`. |
 | `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 
@@ -104,7 +118,7 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | :--- | :--- | :--- |
 | `env_var` | `"MOONSHOT_API_KEY"` | Environment variable holding the API key. |
 | `base_url` | `"https://api.moonshot.ai"` | API base URL (`https://api.moonshot.cn` for China mainland). |
-| `currency` | `"USD"` | Display currency label. |
+| `currency` | `""` | Balance currency (`"USD"` or `"CNY"`). Empty selects `CNY` when `base_url` contains `.cn`, else `USD`. |
 | `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 
@@ -114,7 +128,7 @@ Every provider table also accepts an optional `dashboard_url` string to override
 | :--- | :--- | :--- |
 | `env_var` | `"SILICONFLOW_API_KEY"` | Environment variable holding the API key. |
 | `base_url` | `"https://api.siliconflow.com"` | API base URL (`https://api.siliconflow.cn` for China mainland). |
-| `currency` | `"USD"` | Display currency label. |
+| `currency` | `""` | Balance currency (`"USD"` or `"CNY"`). Empty selects `CNY` when `base_url` contains `.cn`, else `USD`. |
 | `scan_shell_rc` | `true` | Fallback scan of shell rc files. |
 | `timeout` | `10` | HTTP request timeout in seconds. |
 

@@ -54,5 +54,10 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
             timeout=timeout,
         )
         return parse_antigravity_payload(json.loads(raw))
+    except (FileNotFoundError, PermissionError):
+        note = "cli_missing"
+    except subprocess.TimeoutExpired:
+        note = "network_error"
     except Exception:
-        return ProviderResult(id="antigravity", name="Antigravity", available=False)
+        note = None
+    return ProviderResult(id="antigravity", name="Antigravity", available=False, status_note=note)
