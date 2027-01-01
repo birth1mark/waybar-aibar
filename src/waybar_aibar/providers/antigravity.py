@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import signal
 import subprocess
 from typing import Any
 
@@ -47,12 +50,23 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
     binary = str(cfg.get("binary", "agy"))
     timeout = int(cfg.get("timeout", 12))
     try:
-        raw = subprocess.check_output(
+        with subprocess.Popen(
             [binary, "usage", "--json"],
-            text=True,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=timeout,
-        )
+            text=True,
+            start_new_session=True,
+        ) as proc:
+            try:
+                raw, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # Kill the whole session so that child processes do not outlive the CLI.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                proc.wait()
+                raise
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, binary)
         return parse_antigravity_payload(json.loads(raw))
     except (FileNotFoundError, PermissionError):
         note = "cli_missing"

@@ -5,15 +5,21 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
+import ssl
 import stat
+import subprocess
 import tempfile
+import threading
 import time
 import tomllib
 import unittest
 import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -26,8 +32,8 @@ from waybar_aibar.cache import (
     locked_file,
 )
 from waybar_aibar.cli import _load_results, build_waybar_snippet, main
-from waybar_aibar.config import DEFAULT_CONFIG, load_config
-from waybar_aibar.notify import process_notifications
+from waybar_aibar.config import DEFAULT_CONFIG, ConfigError, load_config
+from waybar_aibar.notify import _default_sender, process_notifications
 from waybar_aibar.providers import PROVIDERS, fetch_provider, get_dashboard_url
 from waybar_aibar.providers.antigravity import parse_antigravity_payload
 from waybar_aibar.providers.base import (
@@ -36,6 +42,8 @@ from waybar_aibar.providers.base import (
     ProviderSection,
     QuotaWindow,
     resolve_api_key,
+    safe_urlopen,
+    status_note_for_exception,
 )
 from waybar_aibar.providers import claude as claude_provider
 from waybar_aibar.providers import copilot as copilot_provider
@@ -54,6 +62,23 @@ from waybar_aibar.render import (
     render_polybar,
     render_waybar_payload,
 )
+
+
+class _Isolated(unittest.TestCase):
+    """Temporary HOME, config and runtime dirs with an empty environment."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        isolated = {
+            "HOME": tmp.name,
+            "XDG_CONFIG_HOME": str(self.tmp / ".config"),
+            "XDG_RUNTIME_DIR": tmp.name,
+        }
+        env = mock.patch.dict(os.environ, isolated, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
 
 
 class ProviderParsingTests(unittest.TestCase):
@@ -339,7 +364,7 @@ class RenderAndThresholdTests(unittest.TestCase):
         self.assertEqual(out["class"], "crit")
 
 
-class CacheConfigAndCliTests(unittest.TestCase):
+class CacheConfigAndCliTests(_Isolated):
     def test_cache_permissions_and_hit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cache_path = Path(tmp) / "cache.json"
@@ -348,12 +373,17 @@ class CacheConfigAndCliTests(unittest.TestCase):
             def _fetch() -> dict:
                 nonlocal calls
                 calls += 1
-                return {"ts": 9999999999.0, "providers": {"deepseek": {"id": "deepseek"}}}
+                os.environ["DEEPSEEK_API_KEY"] = "sk-synthetic-test-key"
+                body = json.dumps({"balance_infos": [{"currency": "USD", "total_balance": "1"}]}).encode()
+                with mock.patch(OPEN, return_value=io.BytesIO(body)):
+                    result = fetch_provider("deepseek", {})
+                return {"ts": time.time(), "providers": {"deepseek": result.to_dict()}}
 
             first = get_or_fetch(30, _fetch, cache_path=cache_path)
             second = get_or_fetch(30, _fetch, cache_path=cache_path)
             self.assertEqual(calls, 1)
             self.assertEqual(first, second)
+            self.assertNotIn("sk-", cache_path.read_text(encoding="utf-8"))
             mode = stat.S_IMODE(os.stat(cache_path).st_mode)
             self.assertEqual(mode, 0o600)
             clear_cache(cache_path=cache_path)
@@ -491,16 +521,7 @@ class CacheConfigAndCliTests(unittest.TestCase):
         self.assertNotIn("sk-", out)
 
 
-class _Isolated(unittest.TestCase):
-    """Temporary HOME and runtime dir with an empty environment."""
-
-    def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
-        env = mock.patch.dict(os.environ, {"HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name}, clear=True)
-        env.start()
-        self.addCleanup(env.stop)
+OPEN = "urllib.request.OpenerDirector.open"
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
@@ -513,8 +534,10 @@ def _quota(pid: str = "claude", **pcts: int) -> ProviderResult:
 
 
 class ApiKeyTests(_Isolated):
-    def _resolve(self, content: str) -> str:
-        (self.tmp / ".bashrc").write_text(content, encoding="utf-8")
+    def _resolve(self, content: str, mode: int = 0o600) -> str:
+        rc = self.tmp / ".bashrc"
+        rc.write_text(content, encoding="utf-8")
+        rc.chmod(mode)
         return resolve_api_key("API_KEY")
 
     def test_comments_suffixes_and_last_occurrence(self) -> None:
@@ -530,6 +553,9 @@ class ApiKeyTests(_Isolated):
         content = "export API_KEY='good'\nAPI_KEY=$(pass show x)\nAPI_KEY=\"$OTHER\"\nAPI_KEY=`cmd`\nAPI_KEY=\n"
         self.assertEqual(self._resolve(content), "good")
         self.assertEqual(self._resolve("API_KEY=$(pass show x)\n"), "")
+
+    def test_rejects_world_writable_rc(self) -> None:
+        self.assertEqual(self._resolve("export API_KEY=secret\n", mode=0o666), "")
 
 
 class CopilotTests(_Isolated):
@@ -581,7 +607,7 @@ class StatusNoteTests(_Isolated):
         auth.write_text(json.dumps({"tokens": {"access_token": "dummy"}}), encoding="utf-8")
         cases = [(_http_error(401), "auth_error"), (_http_error(403), "auth_error"), (_http_error(429), "rate_limited"), (_http_error(500), None), (urllib.error.URLError("down"), "network_error")]
         for exc, note in cases:
-            with mock.patch("urllib.request.urlopen", side_effect=exc):
+            with mock.patch(OPEN, side_effect=exc):
                 for pid in ("codex", "copilot", "deepseek", "openrouter", "moonshot", "siliconflow", "openai_costs", "ollama"):
                     cfg = {**DEFAULT_CONFIG["providers"][pid], "auth_path": str(auth)}
                     self.assertEqual(fetch_provider(pid, cfg).status_note, note, (pid, exc))
@@ -627,7 +653,7 @@ class CurrencyTests(_Isolated):
         for pid in ("moonshot", "siliconflow"):
             for tld, expected in (("cn", "CNY"), ("com", "USD")):
                 cfg = {**load_config(self.tmp / "none.toml")["providers"][pid], "base_url": f"https://api.example.{tld}"}
-                with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(body)):
+                with mock.patch(OPEN, side_effect=lambda *a, **k: io.BytesIO(body)):
                     self.assertEqual(fetch_provider(pid, cfg).balance.currency, expected)
 
 
@@ -663,7 +689,7 @@ class CliAndCacheTests(_Isolated):
             path.write_text("{}", encoding="utf-8")
         with mock.patch("waybar_aibar.cli.subprocess.run") as run:
             self.assertEqual(main(["--refresh", "--signal", "9"]), 0)
-        self.assertEqual(run.call_args.args[0], ["pkill", "-x", "-RTMIN+9", "waybar"])
+        self.assertEqual(run.call_args.args[0], ["pkill", "-x", "-RTMIN+9", r"^(waybar|\.waybar-wrapped)$"])
         self.assertFalse(any(p.exists() for p in stale))
 
     def test_snippet_state_classes(self) -> None:
@@ -721,6 +747,236 @@ class CliAndCacheTests(_Isolated):
         ):
             primary, _, _ = _load_results(cfg, pid="deepseek")
         self.assertTrue(primary[0].available)
+
+
+class SafeUrlopenTests(_Isolated):
+    def test_redirect_is_blocked(self) -> None:
+        paths: list[str] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                paths.append(self.path)
+                self.send_response(int(self.path.strip("/")))
+                self.send_header("Location", "/target")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for code in (301, 302, 303, 307, 308):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/{code}", headers={"Authorization": "Bearer synthetic"}
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                safe_urlopen(req, timeout=5, allow_http_loopback=True)
+            self.assertEqual(ctx.exception.code, code)
+            ctx.exception.close()
+            self.assertIn("Authorization", req.unredirected_hdrs)
+            self.assertNotIn("Authorization", req.headers)
+        self.assertNotIn("/target", paths)
+
+    def test_rejects_unsafe_urls(self) -> None:
+        with mock.patch(OPEN) as opened:
+            for url, loopback in (
+                ("http://example.test/", False),
+                ("http://example.test/", True),
+                ("http://127.0.0.1/", False),
+                ("file:///etc/hostname", True),
+            ):
+                with self.assertRaises(ValueError, msg=url):
+                    safe_urlopen(urllib.request.Request(url), timeout=1, allow_http_loopback=loopback)
+        opened.assert_not_called()
+
+    def test_tls_error(self) -> None:
+        os.environ["DEEPSEEK_API_KEY"] = "dummy"
+        error = ssl.SSLCertVerificationError("bad certificate")
+        self.assertEqual(status_note_for_exception(error), "tls_error")
+        with mock.patch(OPEN, side_effect=urllib.error.URLError(error)):
+            res = fetch_provider("deepseek", {})
+        self.assertEqual(res.status_note, "tls_error")
+        tooltip = render_waybar_payload([res], {**DEFAULT_CONFIG, "locale": "pt"}, "12:00")["tooltip"]
+        self.assertIn("erro TLS", tooltip)
+
+
+class NotificationFailureTests(_Isolated):
+    CFG = {**DEFAULT_CONFIG, "notifications": {"enabled": True}}
+
+    def test_missing_or_hanging_notify_send(self) -> None:
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("notify-send", 3)):
+            with mock.patch("waybar_aibar.notify.subprocess.run", side_effect=error) as run:
+                _default_sender("normal", "title", "--body")
+            self.assertEqual(run.call_args.args[0][-3:], ["--", "title", "--body"])
+
+    def test_write_failure_sends_nothing(self) -> None:
+        sender = mock.Mock()
+        with mock.patch("waybar_aibar.notify.atomic_write_json", side_effect=OSError):
+            sent = process_notifications(
+                [_quota(weekly=5)], self.CFG, state_path=self.tmp / "state.json", sender=sender
+            )
+        self.assertEqual(sent, [])
+        sender.assert_not_called()
+
+    def test_empty_balance_is_critical_in_any_currency(self) -> None:
+        for currency in ("CNY", "EUR"):
+            for total in (0.0, -1.0):
+                res = ProviderResult(
+                    id=f"p-{currency}-{total}",
+                    name="Balance",
+                    available=True,
+                    balance=BalanceInfo(total=total, currency=currency),
+                )
+                self.assertEqual(render_waybar_payload([res], DEFAULT_CONFIG, "12:00")["class"], "crit")
+                sent = process_notifications([res], self.CFG, sender=lambda *a: None)
+                self.assertEqual([urgency for urgency, _ in sent], ["critical"])
+
+
+class ConfigValidationTests(_Isolated):
+    def test_invalid_values_raise_config_error(self) -> None:
+        path = self.tmp / "config.toml"
+        for content in (
+            'enabled = "claude"',
+            'enabled = [""]',
+            "cache_ttl = -1",
+            "bar_width = true",
+            "signal = 32",
+            'rich_tooltip = "yes"',
+            "locale = 1",
+            "[thresholds]\nwarn_pct = 5",
+            '[notifications]\nenabled = "false"',
+            "[providers.claude]\ntimeout = 0",
+        ):
+            path.write_text(content, encoding="utf-8")
+            with self.assertRaises(ConfigError, msg=content):
+                load_config(path)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["--config", str(path)]), 0)
+        self.assertEqual(json.loads(buf.getvalue())["class"], "crit")
+
+
+class ProviderHardeningTests(_Isolated):
+    def test_claude_refresh_drops_api_credentials(self) -> None:
+        os.environ["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_AUTH_TOKEN"] = "dummy"
+        with mock.patch("waybar_aibar.providers.claude.subprocess.run") as run:
+            claude_provider._run_claude_cli("claude", 1)
+        env = run.call_args.kwargs["env"]
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", env)
+        self.assertIn("HOME", env)
+
+    def test_claude_refresh_backoff(self) -> None:
+        clock = [1000.0]
+        with mock.patch("waybar_aibar.providers.claude.time.time", side_effect=lambda: clock[0]), mock.patch(
+            "waybar_aibar.providers.claude._run_claude_cli", return_value=False
+        ) as run:
+
+            def _after(seconds: float) -> int:
+                clock[0] += seconds
+                claude_provider._refresh_via_cli("claude", 1)
+                return run.call_count
+
+            self.assertEqual(_after(0), 1)
+            for calls, delay in enumerate((60, 240, 960, 1800), start=1):
+                self.assertEqual(_after(delay - 1), calls, delay)
+                self.assertEqual(_after(1), calls + 1, delay)
+            run.return_value = True
+            self.assertEqual(_after(1800), 6)
+            # A success restores the 15 second cooldown.
+            self.assertEqual(_after(14), 6)
+            self.assertEqual(_after(1), 7)
+
+    def test_openai_costs_pagination_and_currency(self) -> None:
+        os.environ["OPENAI_ADMIN_KEY"] = "dummy"
+        urls: list[str] = []
+
+        def _page(req: urllib.request.Request, *args: object, **kwargs: object) -> io.BytesIO:
+            urls.append(req.full_url)
+            bucket = {"results": [{"amount": {"value": 1.5, "currency": "eur"}}]}
+            return io.BytesIO(json.dumps({"data": [bucket], "has_more": True, "next_page": "p 2"}).encode())
+
+        with mock.patch(OPEN, side_effect=_page):
+            res = fetch_provider("openai_costs", {})
+        self.assertEqual(len(urls), 5)
+        self.assertIn("&page=p%202", urls[1])
+        self.assertEqual(res.short_override, "€7.50")
+
+    def test_siliconflow_null_and_ollama_cpu(self) -> None:
+        res = parse_siliconflow_payload({"data": {"totalBalance": "2", "chargeBalance": None, "balance": None}})
+        self.assertEqual((res.balance.total, res.balance.topped_up, res.balance.granted), (2.0, 0.0, 0.0))
+        cpu = parse_ollama_payload({"models": [{"name": "m", "size": 5000000000, "size_vram": 0}]})
+        self.assertEqual(cpu.short_override, "CPU")
+
+
+class RenderAndCliHardeningTests(_Isolated):
+    def test_bar_text_is_escaped(self) -> None:
+        res = ProviderResult(id="x", name="X", available=True, short_override="<1&")
+        self.assertEqual(render_waybar_payload([res], DEFAULT_CONFIG, "12:00")["text"], "&lt;1&amp;")
+
+    def test_bar_metric_picks_lowest_across_sections(self) -> None:
+        sections = [
+            ProviderSection(title=title, windows=[QuotaWindow(label="5h", remaining_pct=pct)])
+            for title, pct in (("a", 80), ("b", 30))
+        ]
+        res = ProviderResult(id="x", name="X", available=True, sections=sections)
+        self.assertEqual(render_plain([res], {**DEFAULT_CONFIG, "bar_metric": "5h"}, include_names=False), "30%")
+
+    def test_updated_prefers_available_entries(self) -> None:
+        cfg = {**DEFAULT_CONFIG, "enabled": ["claude", "deepseek"], "cache_ttl": 0}
+        for claude_ok, expected in ((True, "12:00"), (False, "13:00")):
+
+            def _entry(c: dict, ids: list[str], **kwargs: object) -> dict:
+                failed = ids[0] == "deepseek"
+                res = ProviderResult(id=ids[0], name=ids[0], available=claude_ok and not failed)
+                return {
+                    "ts": 2.0 if failed else 1.0,
+                    "updated": "13:00" if failed else "12:00",
+                    "providers": {ids[0]: res.to_dict()},
+                }
+
+            with mock.patch("waybar_aibar.cli._fetch_enabled", side_effect=_entry):
+                self.assertEqual(_load_results(cfg)[2], expected)
+
+    def test_dashboard_url_scheme_and_cn_hosts(self) -> None:
+        self.assertIsNone(get_dashboard_url("claude", {"dashboard_url": "file:///etc/hostname"}))
+        self.assertIn("moonshot.cn", get_dashboard_url("moonshot", {"base_url": "https://api.moonshot.cn"}))
+        self.assertIn("siliconflow.cn", get_dashboard_url("siliconflow", {"base_url": "https://api.siliconflow.cn/"}))
+        path = self.tmp / "config.toml"
+        path.write_text('[providers.claude]\ndashboard_url = "file:///etc/hostname"\n', encoding="utf-8")
+        with mock.patch("waybar_aibar.cli.subprocess.Popen") as popen, redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["--config", str(path), "--open", "claude"]), 1)
+        popen.assert_not_called()
+
+    def test_snippet_uses_absolute_quoted_config(self) -> None:
+        relative = "my config.toml"
+        quoted = shlex.quote(str(Path(relative).resolve()))
+        snippet = build_waybar_snippet(DEFAULT_CONFIG, relative)
+        for action in ("--provider claude", "--refresh", "--open claude"):
+            self.assertIn(json.dumps(f"waybar-aibar --config {quoted} {action}"), snippet)
+
+    def test_cache_from_the_future_is_refetched(self) -> None:
+        fetcher = mock.Mock(side_effect=lambda: {"ts": time.time() + 3600})
+        get_or_fetch(60, fetcher, cache_path=self.tmp / "cache.json")
+        get_or_fetch(60, fetcher, cache_path=self.tmp / "cache.json")
+        self.assertEqual(fetcher.call_count, 2)
+
+    def test_clear_cache_is_limited_to_one_config(self) -> None:
+        mine, other, default = (cache_path_for_config(p) for p in (self.tmp / "a.toml", self.tmp / "b.toml", None))
+
+        def _files(base: Path) -> list[Path]:
+            names = (f"{base.stem}.claude.json", f"{base.stem}.claude.lock")
+            return [base, base.with_suffix(".lock"), *(base.with_name(n) for n in names)]
+
+        for base in (mine, other, default):
+            for path in _files(base):
+                path.write_text("{}", encoding="utf-8")
+        clear_cache(mine)
+        self.assertFalse(any(p.exists() for p in _files(mine)))
+        self.assertTrue(all(p.exists() for p in _files(other) + _files(default)))
 
 
 if __name__ == "__main__":

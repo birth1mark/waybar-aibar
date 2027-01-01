@@ -6,17 +6,19 @@ import argparse
 import concurrent.futures
 import html
 import json
+import shlex
 import subprocess
 import sys
 import time
 import tomllib
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .assets import default_waybar_icons_dir, init_user_setup
 from .cache import cache_path_for_config, clear_cache, get_or_fetch, provider_cache_path
-from .config import default_config_path, load_config
+from .config import ConfigError, default_config_path, load_config
 from .notify import process_notifications
 from .providers import PROVIDERS, fetch_provider, get_dashboard_url, list_providers
 from .providers.base import ProviderResult
@@ -31,7 +33,12 @@ from .render import (
 )
 
 
-def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str], notify: bool = True) -> dict[str, Any]:
+def _fetch_enabled(
+    cfg: dict[str, Any],
+    target_ids: list[str],
+    notify: bool = True,
+    config_path: str | None = None,
+) -> dict[str, Any]:
     tz = resolve_tz(str(cfg.get("timezone", "")))
     provider_cfgs = cfg.get("providers", {})
 
@@ -48,7 +55,7 @@ def _fetch_enabled(cfg: dict[str, Any], target_ids: list[str], notify: bool = Tr
             results[pid] = res.to_dict()
 
     if notify:
-        process_notifications(ordered_results, cfg)
+        process_notifications(ordered_results, cfg, config_path=config_path)
 
     return {
         "ts": time.time(),
@@ -72,7 +79,7 @@ def _load_results(
         # One cache and lock per provider: a slow one only blocks its own consumers.
         return get_or_fetch(
             ttl,
-            lambda: _fetch_enabled(cfg, [item_id]),
+            lambda: _fetch_enabled(cfg, [item_id], config_path=config_path),
             cache_path=provider_cache_path(base, item_id),
         )
 
@@ -83,7 +90,10 @@ def _load_results(
     raw_map: dict[str, Any] = {}
     for entry in entries:
         raw_map.update(entry.get("providers", {}))
-    newest = max(entries, key=lambda e: float(e.get("ts", 0)), default={})
+    healthy = [
+        e for e in entries if any(p.get("available") is True for p in e.get("providers", {}).values())
+    ]
+    newest = max(healthy or entries, key=lambda e: float(e.get("ts", 0)), default={})
 
     def _to_res(item_id: str) -> ProviderResult:
         if item_id in raw_map:
@@ -91,11 +101,18 @@ def _load_results(
         return ProviderResult(id=item_id, name=item_id, available=False)
 
     primary = [_to_res(pid)] if pid else [_to_res(p) for p in enabled]
-    all_enabled = [_to_res(p) for p in enabled if p in target_ids] or primary
+    all_enabled = [_to_res(p) for p in enabled if p in target_ids]
+    if pid and pid not in enabled and str(cfg.get("tooltip_scope", "all")) == "all":
+        all_enabled.append(_to_res(pid))
+    all_enabled = all_enabled or primary
     return primary, all_enabled, str(newest.get("updated", "--:--"))
 
 
-def build_waybar_snippet(cfg: dict[str, Any]) -> str:
+def build_waybar_snippet(cfg: dict[str, Any], config_path: str | None = None) -> str:
+    command = "waybar-aibar"
+    if config_path:
+        resolved = str(Path(config_path).expanduser().resolve())
+        command += f" --config {shlex.quote(resolved)}"
     enabled = [str(x) for x in cfg.get("enabled", []) if str(x) in PROVIDERS]
     sig = int(cfg.get("signal", 9))
     modules = [f"custom/ai-{pid}" for pid in enabled]
@@ -108,12 +125,12 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
     }
     for pid in enabled:
         json_obj[f"custom/ai-{pid}"] = {
-            "exec": f"waybar-aibar --provider {pid}",
+            "exec": f"{command} --provider {pid}",
             "return-type": "json",
             "interval": 300,
             "signal": sig,
-            "on-click": "waybar-aibar --refresh",
-            "on-click-right": f"waybar-aibar --open {pid}",
+            "on-click": f"{command} --refresh",
+            "on-click-right": f"{command} --open {pid}",
         }
 
     selectors = ",\n".join(f"#custom-ai-{pid}" for pid in enabled)
@@ -154,10 +171,17 @@ def build_waybar_snippet(cfg: dict[str, Any]) -> str:
     )
 
 
-def _refresh(cfg: dict[str, Any], sig_override: int | None) -> int:
-    clear_cache()
+def _refresh(cfg: dict[str, Any], sig_override: int | None, config_path: str | None = None) -> int:
+    clear_cache(cache_path_for_config(config_path) if config_path else None)
     sig_num = sig_override if sig_override is not None else int(cfg.get("signal", 9))
-    subprocess.run(["pkill", "-x", f"-RTMIN+{sig_num}", "waybar"], check=False, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.run(
+            ["pkill", "-x", f"-RTMIN+{sig_num}", r"^(waybar|\.waybar-wrapped)$"],
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return 1
     return 0
 
 
@@ -167,18 +191,20 @@ def _open_dashboard(cfg: dict[str, Any], pid: str) -> int:
     if not url:
         print(f"Unknown provider or missing dashboard URL: {pid}", file=sys.stderr)
         return 1
-    subprocess.Popen(
-        ["xdg-open", url],
-        start_new_session=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        subprocess.Popen(
+            ["xdg-open", url],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        print(f"Could not open the dashboard: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
 def _run_init(args: argparse.Namespace) -> int:
-    from pathlib import Path
-
     cfg_override = Path(args.config).expanduser() if args.config else None
     summary = init_user_setup(force=bool(args.force), config_path=cfg_override)
     cfg_status = "created" if summary["config_created"] else "kept existing"
@@ -190,8 +216,6 @@ def _run_init(args: argparse.Namespace) -> int:
 
 
 def _run_check(cfg: dict[str, Any], config_arg: str | None) -> int:
-    from pathlib import Path
-
     cfg_path = Path(config_arg).expanduser() if config_arg else default_config_path()
     cfg_state = "found" if cfg_path.is_file() else "using built-in defaults"
     print(f"Config:        {cfg_path} ({cfg_state})")
@@ -270,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         cfg = load_config(args.config)
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
+    except (ConfigError, tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
         return _report_config_error(args, exc)
 
     if args.check:
@@ -282,11 +306,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.print_waybar_snippet:
-        print(build_waybar_snippet(cfg))
+        print(build_waybar_snippet(cfg, args.config))
         return 0
 
     if args.refresh:
-        return _refresh(cfg, args.signal)
+        return _refresh(cfg, args.signal, args.config)
 
     if args.open:
         return _open_dashboard(cfg, args.open)

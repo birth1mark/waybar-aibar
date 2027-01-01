@@ -38,13 +38,13 @@ This installs `~/.local/bin/waybar-aibar`, copies the SVG brand icons to `~/.con
 ### Option 2: Install via `pip` from release tag
 
 ```bash
-pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.6.0
+pip install --user git+https://github.com/birth1mark/waybar-aibar.git@v0.7.0
 waybar-aibar --init
 ```
 
 ### Option 3: Download release archive
 
-Download the `v0.6.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.6.0), extract it, and run `./install.sh`.
+Download the `v0.7.0` source tarball from the [Releases page](https://github.com/birth1mark/waybar-aibar/releases/tag/v0.7.0), extract it, and run `./install.sh`.
 
 ## CLI Usage
 

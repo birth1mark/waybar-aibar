@@ -26,6 +26,7 @@ LABELS = {
         "auth_error": "auth failed",
         "network_error": "network error",
         "cli_missing": "CLI not found",
+        "tls_error": "TLS error",
         "updated": "Updated",
         "hint": "L-click: refresh · R-click: dashboard",
     },
@@ -44,6 +45,7 @@ LABELS = {
         "auth_error": "erro de autenticação",
         "network_error": "erro de rede",
         "cli_missing": "CLI não encontrado",
+        "tls_error": "erro TLS",
         "updated": "Atualizado",
         "hint": "Clique: atualizar · Direito: painel",
     },
@@ -110,9 +112,9 @@ def _pick_window(result: ProviderResult, bar_metric: str) -> QuotaWindow | None:
     if bar_metric == "lowest":
         return min(windows, key=lambda w: w.remaining_pct)
     if bar_metric in ("5h", "weekly"):
-        for w in windows:
-            if w.label == bar_metric:
-                return w
+        matched = [w for w in windows if w.label == bar_metric]
+        if matched:
+            return min(matched, key=lambda w: w.remaining_pct)
     return windows[0]
 
 
@@ -144,6 +146,8 @@ def _pct_color(remaining_pct: int, cfg: dict[str, Any]) -> str:
 
 def _balance_level(total: float, currency: str, cfg: dict[str, Any]) -> str:
     warn, crit = balance_thresholds(currency, cfg.get("thresholds", {}))
+    if total <= 0:
+        return "crit"
     if crit is not None and total < crit:
         return "crit"
     if warn is not None and total < warn:
@@ -218,6 +222,8 @@ def _format_provider_lines(
             note_txt = loc.get(result.status_note, result.status_note) if result.status_note else loc["unavailable"]
             msg = html.escape(f"  {note_txt}")
             col = PALETTE["warn"] if result.status_note in ("token_expired", "auth_error") else PALETTE["dim"]
+            if result.status_note == "tls_error":
+                col = PALETTE["crit"]
             lines.append(f'<span foreground="{col}">{msg}</span>' if rich else msg)
             return lines
         if result.balance is not None:
@@ -303,7 +309,9 @@ def render_waybar_payload(
     if len(results) == 1 and not include_names:
         text = _short_value(results[0], cfg)
     else:
-        parts = [f"{r.name.split()[0]} {_short_value(r, cfg)}" for r in results]
+        parts = [
+            f"{(r.name.strip().split() or [r.id or '?'])[0]} {_short_value(r, cfg)}" for r in results
+        ]
         text = " · ".join(parts)
 
     tip_items = tooltip_results if tooltip_results is not None else results
@@ -321,7 +329,7 @@ def render_waybar_payload(
 
     tooltip = "<tt>" + "\n".join(lines) + "</tt>"
     return {
-        "text": text,
+        "text": html.escape(text),
         "tooltip": tooltip,
         "class": _severity(results, cfg),
     }

@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.7.0 (2027-01-01)
+
+### Security
+
+- HTTP requests go through `safe_urlopen`: HTTPS only (plain HTTP is accepted for Ollama on loopback), every redirect is blocked, and loopback requests bypass proxies.
+- Shell rc files owned by another user or writable by group or others are ignored; values are parsed with shell quoting rules and rejected when they contain `$`, backticks, `;`, or whitespace.
+- The `claude` refresh subprocess does not receive `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.
+- `--open` only accepts `http` and `https` dashboard URLs; Waybar bar text is HTML escaped; `notify-send` arguments follow `--`.
+- `install.sh` quotes the repository path, checks for Python 3.11, and replaces the wrapper atomically. CI runs with read-only permissions.
+
+### Validation
+
+- `config.toml` types and ranges are checked; errors raise `ConfigError` and are reported like TOML syntax errors.
+- Cache entries with a timestamp in the future are fetched again.
+
+### Notifications and display
+
+- Notifications are sent only after the state file is written; a missing or hanging `notify-send` is ignored. State is kept per `--config` path.
+- A balance of zero or less is critical in any currency.
+- `bar_metric = "5h"` or `"weekly"` shows the most constrained matching window across sections.
+- TLS failures are reported as `tls_error`.
+- The "Updated" time prefers entries with an available provider.
+
+### Providers and CLI
+
+- `claude` CLI refresh backs off exponentially after failures, up to 30 minutes.
+- `openai_costs` follows pagination (up to 5 pages) and shows the currency symbol.
+- `ollama` shows `CPU` when no loaded model uses VRAM; `siliconflow` accepts `null` balances.
+- `moonshot` and `siliconflow` use `CNY` and the `.cn` dashboards only when the `base_url` host ends in `.cn`.
+- `antigravity` kills the whole process group on timeout.
+- `--print-waybar-snippet` and `--refresh` honour `--config`; `--refresh` also signals `.waybar-wrapped`.
+- `install.sh` honours `XDG_BIN_HOME`.
+
+### Upgrade notes
+
+- A remote Ollama `host` must use `https://`.
+- Thresholds are validated after merging with the defaults: setting `warn_pct` below 10 also requires `crit_pct`, and `warn_usd` below 0.50 requires `crit_usd`.
+- Run `./install.sh` again to update the wrapper.
+
 ## v0.6.0 (2026-12-31)
 
 ### Fixed

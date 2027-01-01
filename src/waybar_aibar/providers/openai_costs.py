@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow, resolve_api_key, status_note_for_exception
+from .base import ProviderResult, ProviderSection, QuotaWindow, currency_symbol, resolve_api_key, safe_urlopen, status_note_for_exception
 
 COSTS_URL = "https://api.openai.com/v1/organization/costs"
+MAX_PAGES = 5
 
 
 def parse_openai_costs_payload(
@@ -50,7 +52,7 @@ def parse_openai_costs_payload(
         name="OpenAI Costs",
         available=True,
         sections=sections,
-        short_override=f"${total_spend:.2f}",
+        short_override=f"{currency_symbol(currency)}{total_spend:.2f}",
         detail_rows=rows,
         spend_usd=total_spend,
         budget_usd=monthly_budget_usd if monthly_budget_usd > 0 else None,
@@ -69,12 +71,19 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         now = datetime.now(timezone.utc)
         month_start = int(now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
         url = f"{COSTS_URL}?start_time={month_start}&bucket_width=1d&limit=31"
-        req = urllib.request.Request(
-            url,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        buckets: list[Any] = []
+        page_url = url
+        for _ in range(MAX_PAGES):
+            req = urllib.request.Request(page_url, headers={"Authorization": f"Bearer {key}"})
+            with safe_urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(data.get("data"), list):
+                break
+            buckets.extend(data["data"])
+            data = {"data": buckets, "has_more": data.get("has_more"), "next_page": data.get("next_page")}
+            if not data["has_more"] or not data["next_page"]:
+                break
+            page_url = f"{url}&page={urllib.parse.quote(str(data['next_page']), safe='')}"
         return parse_openai_costs_payload(data, monthly_budget_usd=budget)
     except Exception as exc:
         return ProviderResult(id="openai_costs", name="OpenAI Costs", available=False, status_note=status_note_for_exception(exc))

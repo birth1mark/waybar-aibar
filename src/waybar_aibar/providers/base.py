@@ -5,9 +5,47 @@ from __future__ import annotations
 import http.client
 import os
 import re
+import shlex
+import ssl
+import stat
 import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class _BlockRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect so that credentials never follow to another URL."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        raise urllib.error.HTTPError(req.full_url, code, "Redirect blocked", headers, fp)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def safe_urlopen(
+    req: urllib.request.Request, timeout: float, *, allow_http_loopback: bool = False
+) -> Any:
+    parsed = urllib.parse.urlparse(req.full_url)
+    loopback = parsed.hostname in LOOPBACK_HOSTS
+    allowed = bool(parsed.hostname) and (
+        parsed.scheme == "https"
+        or (parsed.scheme == "http" and allow_http_loopback and loopback)
+    )
+    if not allowed:
+        raise ValueError("unsupported URL scheme or host")
+    auth = req.headers.pop("Authorization", None)
+    if auth is not None:
+        req.add_unredirected_header("Authorization", auth)
+    handlers: list[urllib.request.BaseHandler] = [_BlockRedirects()]
+    if loopback:
+        # Loopback traffic must never reach a configured proxy.
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
 
 
 @dataclass(slots=True)
@@ -121,12 +159,14 @@ class ProviderResult:
 
 
 def _clean_rc_value(raw: str) -> str:
-    value = raw.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        value = value[1:-1].strip()
-    elif value[:1] in ('"', "'") or value[-1:] in ('"', "'"):
+    try:
+        tokens = shlex.split(raw, comments=True)
+    except ValueError:
         return ""
-    if value.startswith(("$", "`")):
+    if len(tokens) != 1:
+        return ""
+    value = tokens[0]
+    if any(c in "$`;" or c.isspace() for c in value):
         return ""
     return value
 
@@ -138,7 +178,7 @@ def resolve_api_key(env_var: str, scan_shell_rc: bool = True) -> str:
     if not scan_shell_rc:
         return ""
     pattern = re.compile(
-        rf"^[ \t]*(?:export[ \t]+)?{re.escape(env_var)}[ \t]*=[ \t]*([^#\r\n]*)",
+        rf"^[ \t]*(?:export[ \t]+)?{re.escape(env_var)}[ \t]*=[ \t]*([^\r\n]*)",
         re.MULTILINE,
     )
     for rc_name in (".bashrc", ".zshrc", ".profile"):
@@ -146,6 +186,10 @@ def resolve_api_key(env_var: str, scan_shell_rc: bool = True) -> str:
         if not rc_path.is_file():
             continue
         try:
+            st = os.stat(rc_path)
+            mode = stat.S_IMODE(st.st_mode)
+            if st.st_uid != os.getuid() or (mode & 0o002) or ((mode & 0o020) and st.st_gid != os.getgid()):
+                continue
             content = rc_path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
@@ -167,6 +211,10 @@ def status_note_for_exception(exc: BaseException) -> str | None:
     # HTTPError is a subclass of URLError/OSError, so it must be tested first.
     if isinstance(exc, urllib.error.HTTPError):
         return status_note_for_http(exc.code)
+    if isinstance(exc, ssl.SSLError) or (
+        isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, ssl.SSLError)
+    ):
+        return "tls_error"
     if isinstance(exc, (OSError, http.client.HTTPException)):
         return "network_error"
     return None

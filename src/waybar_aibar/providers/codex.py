@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow, status_note_for_exception
+from .base import ProviderResult, ProviderSection, QuotaWindow, safe_urlopen, status_note_for_exception
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
@@ -101,7 +101,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
         if account_id:
             headers["ChatGPT-Account-Id"] = account_id
         req = urllib.request.Request(USAGE_URL, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_codex_payload(data)
     except Exception as exc:

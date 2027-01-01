@@ -35,6 +35,14 @@ def cache_path_for_config(config_path: str | Path | None = None) -> Path:
     return runtime_path(f"cache-{digest}.json")
 
 
+def state_path_for_config(config_path: str | Path | None = None) -> Path:
+    if config_path is None or str(config_path) == "":
+        return runtime_path("state.json")
+    resolved = str(Path(config_path).expanduser().resolve())
+    digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:8]
+    return runtime_path(f"state-{digest}.json")
+
+
 def provider_cache_path(base: Path, pid: str) -> Path:
     return base.with_name(f"{base.stem}.{pid}.json")
 
@@ -42,8 +50,15 @@ def provider_cache_path(base: Path, pid: str) -> Path:
 def clear_cache(cache_path: Path | None = None) -> None:
     """Remove one cache and its per-provider files; with no path, every config variant."""
     base = cache_path or default_cache_path()
-    pattern = f"{base.stem}.*.json" if cache_path else f"{base.stem}*.json"
-    for target in {base, *base.parent.glob(pattern)}:
+    if cache_path:
+        targets = {base, base.with_suffix(".lock")}
+        patterns = (f"{base.stem}.*.json", f"{base.stem}.*.lock")
+    else:
+        targets = {base}
+        patterns = (f"{base.stem}*.json", f"{base.stem}*.lock")
+    for pattern in patterns:
+        targets.update(base.parent.glob(pattern))
+    for target in targets:
         with contextlib.suppress(OSError):
             target.unlink()
 
@@ -134,7 +149,7 @@ def get_or_fetch(
                     age = time.time() - float(cached.get("ts", 0))
                 except (TypeError, ValueError):
                     age = None
-                if age is not None and age < _effective_ttl(ttl, cached):
+                if age is not None and 0 <= age < _effective_ttl(ttl, cached):
                     return cached
 
         payload = fetcher()

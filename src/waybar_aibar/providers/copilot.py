@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderResult, ProviderSection, QuotaWindow, resolve_api_key, status_note_for_exception
+from .base import ProviderResult, ProviderSection, QuotaWindow, resolve_api_key, safe_urlopen, status_note_for_exception
 
 COPILOT_USER_URL = "https://api.github.com/copilot_internal/user"
 
@@ -114,7 +114,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
                 "User-Agent": "waybar-aibar",
             },
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_copilot_payload(data)
     except Exception as exc:

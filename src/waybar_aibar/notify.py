@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .cache import atomic_write_json, locked_file, read_private_json, runtime_path
+from .cache import atomic_write_json, locked_file, read_private_json, state_path_for_config
 from .providers.base import ProviderResult, balance_thresholds, currency_symbol
 
 MESSAGES = {
@@ -23,13 +23,11 @@ MESSAGES = {
 }
 
 
-def default_state_path() -> Path:
-    return runtime_path("state.json")
-
-
 def _provider_severity(result: ProviderResult, cfg: dict[str, Any]) -> str:
     if not result.available:
         return "offline"
+    if result.balance is not None and result.balance.total <= 0:
+        return "crit"
     thresholds = cfg.get("thresholds", {})
     warn_pct = float(thresholds.get("warn_pct", 20))
     crit_pct = float(thresholds.get("crit_pct", 10))
@@ -47,12 +45,16 @@ def _provider_severity(result: ProviderResult, cfg: dict[str, Any]) -> str:
 
 
 def _default_sender(urgency: str, title: str, body: str) -> None:
-    subprocess.run(
-        ["notify-send", "-u", urgency, "-a", "waybar-aibar", title, body],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        subprocess.run(
+            ["notify-send", "-u", urgency, "-a", "waybar-aibar", "--", title, body],
+            check=False,
+            timeout=3,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def process_notifications(
@@ -60,12 +62,13 @@ def process_notifications(
     cfg: dict[str, Any],
     state_path: Path | None = None,
     sender: Callable[[str, str, str], None] | None = None,
+    config_path: str | Path | None = None,
 ) -> list[tuple[str, str]]:
     notif_cfg = cfg.get("notifications", {})
     if not notif_cfg.get("enabled", False):
         return []
 
-    target = state_path or default_state_path()
+    target = state_path or state_path_for_config(config_path)
     pending: list[tuple[str, str]] = []
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -74,12 +77,15 @@ def process_notifications(
             if not isinstance(prev_state, dict):
                 prev_state = {}
             next_state = dict(prev_state)
+            staged: list[tuple[str, str]] = []
             for res in results:
                 # Keep the last known state through transient failures.
                 if not res.available:
                     continue
-                pending.extend(_evaluate(res, cfg, prev_state, next_state))
+                staged.extend(_evaluate(res, cfg, prev_state, next_state))
             atomic_write_json(target, next_state)
+            # Only notify once the new state is persisted, to avoid repeats.
+            pending = staged
     except OSError:
         pass
 

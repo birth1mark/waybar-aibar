@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from . import (
     antigravity,
@@ -45,16 +46,28 @@ DASHBOARD_URLS: dict[str, str] = {
 }
 
 
+CN_DASHBOARD_URLS: dict[str, str] = {
+    "moonshot": "https://platform.moonshot.cn/console/account",
+    "siliconflow": "https://cloud.siliconflow.cn/expensebill",
+}
+
+
 def list_providers() -> list[tuple[str, str]]:
     return [(pid, desc) for pid, (desc, _) in PROVIDERS.items()]
 
 
 def get_dashboard_url(pid: str, provider_cfg: dict[str, Any] | None = None) -> str | None:
-    if provider_cfg:
-        custom = str(provider_cfg.get("dashboard_url") or "").strip()
-        if custom:
-            return custom
-    return DASHBOARD_URLS.get(pid)
+    cfg = provider_cfg or {}
+    url = str(cfg.get("dashboard_url") or "").strip()
+    try:
+        if not url:
+            url = DASHBOARD_URLS.get(pid, "")
+            host = urlparse(str(cfg.get("base_url") or "")).hostname or ""
+            if host.endswith(".cn"):
+                url = CN_DASHBOARD_URLS.get(pid, url)
+        return url if urlparse(url).scheme in ("http", "https") else None
+    except ValueError:
+        return None
 
 
 def fetch_provider(pid: str, cfg: dict[str, Any]) -> ProviderResult:

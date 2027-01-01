@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..cache import atomic_write_json, locked_file, read_private_json, runtime_path
-from .base import ProviderResult, ProviderSection, QuotaWindow, status_note_for_exception
+from .base import ProviderResult, ProviderSection, QuotaWindow, safe_urlopen, status_note_for_exception
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 REFRESH_COOLDOWN = 15.0
@@ -63,16 +64,23 @@ def _refresh_via_cli(binary: str, timeout: int) -> bool:
     try:
         with locked_file(runtime_path("claude-refresh.lock")):
             last = read_private_json(stamp)
-            if isinstance(last, dict) and 0 <= time.time() - float(last.get("ts", 0)) < REFRESH_COOLDOWN:
-                return bool(last.get("ok"))
+            fail_count = 0
+            if isinstance(last, dict):
+                fail_count = int(last.get("fail_count", 0))
+                backoff = min(1800.0, REFRESH_COOLDOWN * (4 ** max(0, min(fail_count, 4))))
+                if 0 <= time.time() - float(last.get("ts", 0)) < backoff:
+                    return bool(last.get("ok"))
             ok = _run_claude_cli(binary, timeout)
-            atomic_write_json(stamp, {"ts": time.time(), "ok": ok})
+            fail_count = 0 if ok else fail_count + 1
+            atomic_write_json(stamp, {"ts": time.time(), "ok": ok, "fail_count": fail_count})
             return ok
     except (OSError, ValueError, TypeError):
         return False
 
 
 def _run_claude_cli(binary: str, timeout: int) -> bool:
+    # API credentials in the environment would bypass the OAuth session being refreshed.
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     try:
         proc = subprocess.run(
             [binary, "-p", "ok", "--model", "haiku", "--no-session-persistence"],
@@ -81,6 +89,7 @@ def _run_claude_cli(binary: str, timeout: int) -> bool:
             stderr=subprocess.DEVNULL,
             timeout=max(timeout, 20),
             check=False,
+            env=env,
         )
         return proc.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
@@ -96,7 +105,7 @@ def _request_usage(token: str, timeout: int) -> dict[str, Any]:
             "User-Agent": "claude-code/2.0",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with safe_urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

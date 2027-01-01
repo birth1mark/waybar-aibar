@@ -6,7 +6,7 @@ import json
 import urllib.request
 from typing import Any
 
-from .base import BalanceInfo, ProviderResult, resolve_api_key, status_note_for_exception
+from .base import BalanceInfo, ProviderResult, resolve_api_key, safe_urlopen, status_note_for_exception
 
 BALANCE_URL = "https://api.deepseek.com/user/balance"
 
@@ -57,7 +57,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
             BALANCE_URL,
             headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_deepseek_payload(data, currency=str(cfg.get("currency") or ""))
     except Exception as exc:

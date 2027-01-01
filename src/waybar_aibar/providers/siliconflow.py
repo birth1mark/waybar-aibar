@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 import urllib.request
 from typing import Any
 
-from .base import BalanceInfo, ProviderResult, resolve_api_key, status_note_for_exception
+from .base import BalanceInfo, ProviderResult, resolve_api_key, safe_urlopen, status_note_for_exception
 
 DEFAULT_BASE_URL = "https://api.siliconflow.com"
 
@@ -19,8 +20,8 @@ def parse_siliconflow_payload(data: dict[str, Any], currency: str = "USD") -> Pr
     if raw_total is None:
         return ProviderResult(id="siliconflow", name="SiliconFlow", available=False)
     total = float(raw_total)
-    charge = float(payload.get("chargeBalance", 0.0))
-    bonus = max(0.0, float(payload.get("balance", 0.0)))
+    charge = float(payload.get("chargeBalance") or 0.0)
+    bonus = max(0.0, float(payload.get("balance") or 0.0))
     return ProviderResult(
         id="siliconflow",
         name="SiliconFlow",
@@ -40,7 +41,8 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
     base_url = str(cfg.get("base_url", DEFAULT_BASE_URL)).rstrip("/")
     currency = str(cfg.get("currency") or "").strip().upper()
     if not currency:
-        currency = "CNY" if ".cn" in base_url else "USD"
+        host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+        currency = "CNY" if host.endswith(".cn") else "USD"
     timeout = int(cfg.get("timeout", 10))
     key = resolve_api_key(env_var, scan_shell_rc=scan_rc)
     if not key:
@@ -50,7 +52,7 @@ def fetch(cfg: dict[str, Any]) -> ProviderResult:
             f"{base_url}/v1/user/info",
             headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return parse_siliconflow_payload(data, currency=currency)
     except Exception as exc:
